@@ -7,6 +7,7 @@ import shutil
 import subprocess
 from typing import Dict, List, Optional
 
+from .baseline import capture_once_baseline
 from .sysutils import (
     apt_install_packages,
     atomic_write,
@@ -56,7 +57,7 @@ def _ensure_vnc_password(host_user, host_home, vnc_password_file=None, dry_run=F
     # type: (str, str, Optional[str], bool) -> str
     vnc_dir = os.path.join(host_home, ".vnc")
     passwd_path = os.path.join(vnc_dir, "passwd")
-    if os.path.isfile(passwd_path):
+    if os.path.isfile(passwd_path) and not vnc_password_file:
         return "Kept existing VNC password file ({})".format(passwd_path)
     if dry_run:
         return "[DRY-RUN] Would create VNC password at {}".format(passwd_path)
@@ -170,12 +171,33 @@ def install_host(
     openbox_path = os.path.join(cfg_dir, "openbox-kiosk-rc.xml")
     xstartup_path = os.path.join(cfg_dir, "xstartup-seat.sh")
     host_conf_path = os.path.join(cfg_dir, "host.json")
-    vnc_xstartup = os.path.join(host_home, ".vnc", "xstartup")
+    vnc_dir = os.path.join(host_home, ".vnc")
+    vnc_xstartup = os.path.join(vnc_dir, "xstartup")
+    vnc_passwd = os.path.join(vnc_dir, "passwd")
+    baseline_dir = os.path.join(vnc_dir, ".armath-baseline")
     unit_path = os.path.join(root_dir, "etc", "systemd", "system", "armath-browser@.service")
+    local_apps_dir = os.path.join(host_home, ".local", "share", "applications")
+    local_desktop_link = os.path.join(local_apps_dir, "{}.desktop".format(app_id))
 
     if dry_run:
-        notes.append("[DRY-RUN] Would write {}, {}, and {}".format(openbox_path, xstartup_path, unit_path))
+        notes.append("[DRY-RUN] Would capture immutable baseline at {} (once) and write {}, {}, and {}".format(
+            baseline_dir, openbox_path, xstartup_path, unit_path
+        ))
     else:
+        os.makedirs(vnc_dir, exist_ok=True)
+        chown_to_user(vnc_dir, host_user, root_dir=root_dir)
+        _, base_msg = capture_once_baseline(
+            baseline_dir=baseline_dir,
+            tracked_paths=[
+                ("vnc_xstartup", vnc_xstartup),
+                ("vnc_passwd", vnc_passwd),
+                ("flatpak_desktop", local_desktop_link),
+                ("systemd_unit", unit_path),
+            ],
+            owner_fn=lambda p: chown_to_user(p, host_user, root_dir=root_dir),
+        )
+        notes.append(base_msg)
+
         os.makedirs(cfg_dir, exist_ok=True)
         chown_to_user(cfg_dir, host_user, root_dir=root_dir)
         atomic_write(openbox_path, render_openbox_kiosk_xml(), mode=0o644)
@@ -185,17 +207,6 @@ def install_host(
         atomic_write(xstartup_path, xstartup_script, mode=0o755)
         chown_to_user(xstartup_path, host_user, root_dir=root_dir)
 
-        # Preserve any pre-existing ~/.vnc/xstartup as backup, then install our resilient xstartup
-        vnc_dir = os.path.join(host_home, ".vnc")
-        os.makedirs(vnc_dir, exist_ok=True)
-        chown_to_user(vnc_dir, host_user, root_dir=root_dir)
-        backup_xstartup = vnc_xstartup + ".armath-bak"
-        if os.path.isfile(vnc_xstartup) and not os.path.isfile(backup_xstartup):
-            with open(vnc_xstartup, "r", encoding="utf-8", errors="replace") as fh:
-                prev = fh.read()
-            if "Managed by armath-remote-browser" not in prev:
-                shutil.copy2(vnc_xstartup, backup_xstartup)
-                chown_to_user(backup_xstartup, host_user, root_dir=root_dir)
         atomic_write(vnc_xstartup, xstartup_script, mode=0o755)
         chown_to_user(vnc_xstartup, host_user, root_dir=root_dir)
 
@@ -203,8 +214,6 @@ def install_host(
         exported_desktop = os.path.join(
             root_dir, "var", "lib", "flatpak", "exports", "share", "applications", "{}.desktop".format(app_id)
         )
-        local_apps_dir = os.path.join(host_home, ".local", "share", "applications")
-        local_desktop_link = os.path.join(local_apps_dir, "{}.desktop".format(app_id))
         if os.path.isfile(exported_desktop):
             os.makedirs(local_apps_dir, exist_ok=True)
             chown_to_user(local_apps_dir, host_user, root_dir=root_dir)

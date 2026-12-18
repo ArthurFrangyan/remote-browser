@@ -5,6 +5,7 @@ import shutil
 import subprocess
 from typing import Dict, List, Optional, Tuple
 
+from .baseline import capture_once_baseline
 from .sysutils import (
     apt_install_packages,
     atomic_write,
@@ -178,9 +179,11 @@ def install_client(
     conf_path = os.path.join(cfg_dir, "client.conf")
     passwd_path = os.path.join(cfg_dir, "passwd")
     launcher_path = os.path.join(root_dir, "usr", "local", "bin", "remote-chromium")
+    local_bin_launcher = os.path.join(client_home, ".local", "bin", "remote-chromium")
     app_desktop_path = os.path.join(client_home, ".local", "share", "applications", "armath-remote-chromium.desktop")
     desktop_dir = os.path.join(client_home, "Desktop")
     desktop_icon_path = os.path.join(desktop_dir, "Modern-Chromium-Remote.desktop")
+    baseline_dir = os.path.join(client_home, ".local", "share", "armath-remote-browser-backups", "baseline")
 
     conf_data = {
         "HOST_USER": host_user,
@@ -196,8 +199,21 @@ def install_client(
     }
 
     if dry_run:
-        notes.append("[DRY-RUN] Would write {}, {}, and {}".format(conf_path, launcher_path, app_desktop_path))
+        notes.append("[DRY-RUN] Would capture immutable baseline at {} (once) and write {}, {}, and {}".format(
+            baseline_dir, conf_path, launcher_path, app_desktop_path
+        ))
     else:
+        _, base_msg = capture_once_baseline(
+            baseline_dir=baseline_dir,
+            tracked_paths=[
+                ("launcher_sys", launcher_path),
+                ("launcher_user", local_bin_launcher),
+                ("app_desktop", app_desktop_path),
+                ("desktop_icon", desktop_icon_path),
+            ],
+            owner_fn=lambda p: chown_to_user(p, user_name, root_dir=root_dir),
+        )
+        notes.append(base_msg)
         os.makedirs(cfg_dir, exist_ok=True)
         chown_to_user(cfg_dir, user_name, root_dir=root_dir)
         atomic_write(conf_path, render_client_conf(conf_data), mode=0o644)

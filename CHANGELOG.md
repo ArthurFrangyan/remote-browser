@@ -4,6 +4,13 @@ All notable changes to **Armath Remote Modern Browser (`armath-remote-browser`)*
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1] - 2026-12-18
+
+### Fixed
+- **Twice-Installation Immutable Baseline Backup (`baseline.py`, `host_setup.py`, `client_setup.py`, `uninstall.py`):**
+  - Captures and seals original pre-1st-install files ONCE (Host: `~/.vnc/.armath-baseline`; Client: `~/.local/share/armath-remote-browser-backups/baseline`) with SHA-256 verification and read-only permissions on POSIX.
+  - Re-running `host install` or `client install` 2, 3, or 10 times (even after manual edits) NEVER overwrites or deletes the original baseline backup, and `uninstall` restores original pre-1st-install files while archiving the baseline directory instead of deleting it.
+
 ## [0.1.0] - 2026-12-18
 
 ### Added

@@ -30,7 +30,14 @@ class TestInstallDoctorUninstall(unittest.TestCase):
             self.assertTrue(res["ok"], res.get("error"))
             self.assertEqual(res["seats"], [1, 2])
             self.assertTrue(os.path.isfile(os.path.join(tmp, "etc", "systemd", "system", "armath-browser@.service")))
-            self.assertTrue(os.path.isfile(os.path.join(vnc_dir, "xstartup.armath-bak")))
+            self.assertTrue(os.path.isfile(os.path.join(vnc_dir, ".armath-baseline", "manifest.json")))
+
+            # Simulate someone manually editing ~/.vnc/xstartup (removing header) & running `host install` a 2nd time!
+            with open(os.path.join(vnc_dir, "xstartup"), "w", encoding="utf-8", newline="\n") as fh:
+                fh.write("#!/bin/sh\necho overwritten-without-marker\n")
+            res2 = install_host(host_user="armath", seats=2, browser="chromium", root_dir=tmp)
+            self.assertTrue(res2["ok"])
+            self.assertTrue(any("never overwritten" in n for n in res2["notes"]))
 
             # Add seat 3 via seat manager
             s_add = manage_host_seats("add", seat_num=3, host_user="armath", root_dir=tmp)
@@ -41,28 +48,49 @@ class TestInstallDoctorUninstall(unittest.TestCase):
             doc = run_doctor(mode="host", user="armath", root_dir=tmp)
             self.assertTrue(doc["ok"], doc["checks"])
 
-            # Non-destructive uninstall restores previous ~/.vnc/xstartup & cleans unit/config
+            # Non-destructive uninstall restores the TRUE original pre-1st-install ~/.vnc/xstartup & archives baseline!
             un = run_uninstall(mode="host", user="armath", root_dir=tmp)
             self.assertTrue(un["ok"])
             self.assertFalse(os.path.isfile(os.path.join(tmp, "etc", "systemd", "system", "armath-browser@.service")))
             with open(os.path.join(vnc_dir, "xstartup"), "r", encoding="utf-8") as fh:
                 self.assertEqual(fh.read(), orig_xstartup)
+            self.assertTrue(any(name.startswith(".armath-baseline.restored-") for name in os.listdir(vnc_dir)))
 
-    def test_client_install_creates_launcher_and_desktop_icon_and_uninstalls_cleanly(self):
+    def test_client_install_twice_preserves_preexisting_custom_launcher_and_uninstalls_cleanly(self):
         with tempfile.TemporaryDirectory() as tmp:
             os.makedirs(os.path.join(tmp, "home", "pi", "Desktop"))
-            res = install_client(
+            launcher = os.path.join(tmp, "usr", "local", "bin", "remote-chromium")
+            os.makedirs(os.path.dirname(launcher), exist_ok=True)
+            orig_launcher = "#!/bin/sh\necho my-previous-handwritten-script\n"
+            with open(launcher, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(orig_launcher)
+
+            # 1st install captures original pre-existing launcher into sealed baseline
+            res1 = install_client(
                 host_spec="armath@armath-pc.local",
                 fallback_ip="192.168.1.52",
-                seat=2,
+                seat=1,
                 profile="fast",
                 audio_mode="pcm",
                 client_user="pi",
                 root_dir=tmp,
             )
-            self.assertTrue(res["ok"], res.get("error"))
+            self.assertTrue(res1["ok"], res1.get("error"))
+
+            # 2nd install ("twice installation" with different seat!) MUST NOT overwrite the original baseline!
+            res2 = install_client(
+                host_spec="armath@armath-pc.local",
+                fallback_ip="192.168.1.52",
+                seat=2,
+                profile="crisp",
+                audio_mode="pcm",
+                client_user="pi",
+                root_dir=tmp,
+            )
+            self.assertTrue(res2["ok"], res2.get("error"))
+            self.assertTrue(any("never overwritten" in n for n in res2["notes"]))
+
             conf = os.path.join(tmp, "home", "pi", ".config", "armath-remote-browser", "client.conf")
-            launcher = os.path.join(tmp, "usr", "local", "bin", "remote-chromium")
             desk = os.path.join(tmp, "home", "pi", "Desktop", "Modern-Chromium-Remote.desktop")
             self.assertTrue(os.path.isfile(conf))
             self.assertTrue(os.path.isfile(launcher))
@@ -76,9 +104,11 @@ class TestInstallDoctorUninstall(unittest.TestCase):
             doc = run_doctor(mode="client", user="pi", root_dir=tmp)
             self.assertTrue(doc["ok"], doc["checks"])
 
+            # Uninstall restores pre-1st-install custom launcher & removes our desktop icon (which didn't exist before)!
             un = run_uninstall(mode="client", user="pi", root_dir=tmp)
             self.assertTrue(un["ok"])
-            self.assertFalse(os.path.isfile(launcher))
+            with open(launcher, "r", encoding="utf-8") as fh:
+                self.assertEqual(fh.read(), orig_launcher)
             self.assertFalse(os.path.isfile(desk))
             self.assertFalse(os.path.isdir(os.path.join(tmp, "home", "pi", ".config", "armath-remote-browser")))
 
