@@ -6,16 +6,18 @@ import os
 import sys
 from typing import Callable, List, Optional, Tuple
 
-from . import __version__
+from . import BUNDLE_PATH, __version__
 from .client_setup import install_client, read_client_config, update_client_config
 from .doctor import run_doctor
 from .host_setup import install_host, manage_host_seats
+from .selfinstall import install_single_file
 from .sysutils import detect_arch, is_live_linux_root, resolve_user_home
 from .tui import (
     EXIT_ERROR,
     EXIT_INTERRUPTED,
     EXIT_OK,
     EXIT_PERMISSION,
+    EXIT_USAGE,
     Console,
     bash_completion_script,
 )
@@ -446,6 +448,111 @@ def _cmd_uninstall(args, con, input_fn=None):
     return EXIT_OK
 
 
+def _bundle_not_installed(root_dir):
+    # type: (str) -> bool
+    if not BUNDLE_PATH:
+        return False
+    target = os.path.join(root_dir, "usr", "local", "bin", "armath-remote-browser")
+    return os.path.realpath(str(BUNDLE_PATH)) != os.path.realpath(target)
+
+
+def _cmd_install_cli(args, con, input_fn=None, bundle_path=None):
+    # type: (argparse.Namespace, Console, Optional[Callable[[str], str]], Optional[str]) -> int
+    bundle = bundle_path or BUNDLE_PATH
+    if not bundle:
+        con.error_box(
+            "`install-cli` works from the single-file release only.",
+            "You are running from the source tree, so there is no single file to install yet.",
+            "sudo ./install.sh   (builds the single file and installs it)",
+        )
+        return EXIT_USAGE
+
+    sudo_err = _require_sudo_for_live(
+        args.root, args.dry_run, "bash {} install-cli".format(os.path.basename(str(bundle)))
+    )
+    if sudo_err:
+        con.error_box(sudo_err[0], "Installing writes /usr/local/bin/armath-remote-browser and /etc/bash_completion.d/.", sudo_err[2])
+        return EXIT_PERMISSION
+
+    preview = install_single_file(
+        "armath-remote-browser",
+        "armath_remote_browser",
+        str(bundle),
+        bash_completion_script(),
+        root_dir=args.root,
+        dry_run=True,
+    )
+    if not preview.get("ok"):
+        con.error_box(str(preview.get("error")), fix="Copy the original armath-remote-browser-v*.sh release file again.")
+        return EXIT_ERROR
+
+    con.banner(
+        "Armath Remote Browser v{} — Install System Command".format(__version__),
+        "Copies this single file to /usr/local/bin so you can type `armath-remote-browser` anywhere.",
+    )
+    current = "not installed"
+    if preview["old_layout"] == "single-file":
+        current = "v{} (single file)".format(preview["old_version"])
+    elif preview["old_layout"] == "legacy":
+        current = "v{} (old /opt layout — will be migrated)".format(preview["old_version"] or "?")
+    elif preview["old_layout"] == "foreign":
+        current = "unknown file (will be replaced)"
+    con.kv_table(
+        [
+            ("Source file", str(bundle)),
+            ("Target", str(preview["target"])),
+            ("Currently installed", current),
+            ("This release", "v{} (build {})".format(preview["new_version"], preview["build"])),
+            ("Action", str(preview["action"])),
+        ]
+    )
+
+    if preview["action"] == "downgraded" and not args.dry_run:
+        if not getattr(args, "yes", False) and input_fn is None and not con.interactive:
+            con.error_box(
+                "Refusing to downgrade v{} -> v{} without confirmation.".format(preview["old_version"], preview["new_version"]),
+                "The installed command is newer than this file and no terminal is available to ask.",
+                "Re-run with --yes if you really want the older version.",
+            )
+            return EXIT_ERROR
+        if not con.confirm(
+            "\nThe installed v{} is NEWER than this v{}. Downgrade anyway?".format(preview["old_version"], preview["new_version"]),
+            default_yes=False,
+            assume_yes=getattr(args, "yes", False),
+            input_fn=input_fn,
+        ):
+            con.write_out("{} Cancelled — kept the newer installed version.".format(con.badge("SKIP", "CANCELLED")))
+            return EXIT_OK
+
+    if args.dry_run:
+        for note in preview.get("notes", []):
+            con.write_out("  {} {}".format(con.badge("INFO", "PLAN"), note))
+        con.write_out("\n{} Dry-run complete — zero files were modified.".format(con.badge("INFO", "DRY-RUN")))
+        return EXIT_OK
+
+    res = install_single_file(
+        "armath-remote-browser",
+        "armath_remote_browser",
+        str(bundle),
+        bash_completion_script(),
+        root_dir=args.root,
+        dry_run=False,
+    )
+    con.write_out("")
+    if res["action"] == "unchanged":
+        con.write_out("  {} {} is already this exact build.".format(con.badge("OK", "UP-TO-DATE"), res["target"]))
+    else:
+        con.write_out("  {} {} (0755)".format(con.badge("OK", str(res["action"]).upper()), res["target"]))
+    for path in res.get("removed", []):
+        con.write_out("  {} Removed legacy {}".format(con.badge("OK", "CLEANED"), path))
+    for note in res.get("notes", []):
+        con.write_out("  {} {}".format(con.badge("OK", "DONE"), note))
+    con.write_out("\nNext: armath-remote-browser                   (interactive menu)")
+    con.write_out("      sudo armath-remote-browser host install (on Ubuntu 64-bit PC)")
+    con.write_out("      armath-remote-browser client install    (on Raspberry Pi)")
+    return EXIT_OK
+
+
 def _interactive_menu(args, con, input_fn=None):
     # type: (argparse.Namespace, Console, Optional[Callable[[str], str]]) -> int
     uname = os.environ.get("SUDO_USER") or os.environ.get("USER") or "pi"
@@ -480,7 +587,12 @@ def _interactive_menu(args, con, input_fn=None):
                 ("3", "Install / Repair Ubuntu Host (Flatpak Chromium + TigerVNC + Audio)"),
                 ("4", "Uninstall cleanly (restores original baseline)"),
                 ("5", "Print Bash tab-completion script"),
-            ],
+            ]
+            + (
+                [("6", "Install this single file as the `armath-remote-browser` system command")]
+                if _bundle_not_installed(args.root)
+                else []
+            ),
             input_fn=input_fn,
         )
         if choice == "q":
@@ -496,6 +608,8 @@ def _interactive_menu(args, con, input_fn=None):
         if choice == "5":
             con.stdout.write(bash_completion_script())  # type: ignore
             return EXIT_OK
+        if choice == "6":
+            return main(["install-cli", "--root", args.root] + extra)
         return EXIT_OK
 
     choice = con.menu_prompt(
@@ -506,7 +620,12 @@ def _interactive_menu(args, con, input_fn=None):
             ("3", "Switch visual profile to crisp (1080p) or fast (720p)"),
             ("4", "Uninstall cleanly (restores original baseline)"),
             ("5", "Print Bash tab-completion script"),
-        ],
+        ]
+        + (
+            [("6", "Install this single file as the `armath-remote-browser` system command")]
+            if _bundle_not_installed(args.root)
+            else []
+        ),
         input_fn=input_fn,
     )
     if choice == "q":
@@ -524,6 +643,8 @@ def _interactive_menu(args, con, input_fn=None):
     if choice == "5":
         con.stdout.write(bash_completion_script())  # type: ignore
         return EXIT_OK
+    if choice == "6":
+        return main(["install-cli", "--root", args.root] + extra)
     return EXIT_OK
 
 
@@ -552,7 +673,8 @@ def build_parser():
         "  sudo armath-remote-browser host seat reset-profile 1      Reset seat :1 browser profile between classes\n"
         "  armath-remote-browser client install --host armath@armath-pc.local --fallback-ip 192.168.1.52\n"
         "  armath-remote-browser client config --profile crisp       Switch Pi client to crisp 1080p (shows diff)\n"
-        "  armath-remote-browser doctor --json                       Machine-readable JSON health report\n\n"
+        "  armath-remote-browser doctor --json                       Machine-readable JSON health report\n"
+        "  sudo bash armath-remote-browser-v*.sh install-cli         Install the single-file release as a command\n\n"
         "Exit Codes:\n"
         "  0 = Success   1 = Health/Runtime Error   2 = Bad Arguments\n"
         "  3 = Needs sudo   130 = Cancelled (Ctrl+C)\n"
@@ -630,6 +752,11 @@ def build_parser():
         p_doc.add_argument("--json", action="store_true", help="Emit machine-readable JSON on stdout.")
         p_doc.add_argument("--root", default="/")
 
+    # INSTALL-CLI
+    p_ic = sub.add_parser("install-cli", parents=[shared_sub], help="Install this single-file release as the `armath-remote-browser` system command.")
+    p_ic.add_argument("--dry-run", action="store_true", help="Show what would be installed without writing anything.")
+    p_ic.add_argument("--root", default="/", help=argparse.SUPPRESS)
+
     # UNINSTALL
     p_un = sub.add_parser("uninstall", parents=[shared_sub], help="Cleanly remove armath-remote-browser without touching Chromium 78 or Chrome 77.")
     p_un.add_argument("--mode", choices=["auto", "host", "client"], default="auto")
@@ -664,6 +791,9 @@ def main(argv=None, stdout=None, stderr=None, stdin=None, input_fn=None):
         if args.command == "completion":
             con.stdout.write(bash_completion_script())  # type: ignore
             return EXIT_OK
+
+        if args.command == "install-cli":
+            return _cmd_install_cli(args, con, input_fn=input_fn)
 
         if args.command == "host":
             if args.host_action == "install":

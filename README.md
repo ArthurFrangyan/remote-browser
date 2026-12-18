@@ -2,47 +2,61 @@
 
 Standalone, 100% open-source installer and launcher that streams modern **Flatpak Chromium** from a 64-bit Ubuntu PC (`armath-pc`) to one or more older 32-bit Raspberry Pis (`armathpi`) with **smooth WebGL-safe visuals AND isolated per-Pi audio** — adding only **~585 kB** (`tigervnc-viewer`) on the Pi and leaving **native Chromium 78** and **legacy Google Chrome 77** 100% untouched.
 
+- **Single-File Release (`v0.3.0`, like `https-time-sync`):** Copy **ONE** self-contained file (`armath-remote-browser-v0.3.0.sh`, pure ASCII, pure LF) via USB or `scp` to either the Ubuntu Host OR any Raspberry Pi and run it directly with `bash`, `sh`, `python3`, or `./` — works on FAT32/exFAT USB drives without `chmod +x`, imports straight from memory (zero temp files, zero SD wear, SHA-256 verified), and installs itself as `/usr/local/bin/armath-remote-browser` with `install-cli`.
 - **Zero `PYTHONPATH` / zero `pip`:** Runs on pure Python 3.6+ stdlib (`Ubuntu 18.04` Python `3.6.9`, `Raspbian 10` Python `3.7.3`) + POSIX/Bash.
-- **Best-Practice Terminal UX (`v0.2.0`):** Run `armath-remote-browser` with no arguments for a guided interactive TTY control panel, or script cleanly with `--json`, `--yes` (`-y`), `-q`/`-v`, `--no-color`/`NO_COLOR`, automatic ASCII fallback on `LC_ALL=C`/`TERM=dumb`, Before→After config diffs, Problem/Why/Fix error cards, semantic exit codes (`0/1/2/3/130`), single-instance seat PID locking in `remote-chromium`, and `bash` tab completion for both `armath-remote-browser` and `remote-chromium`.
+- **Best-Practice Terminal UX:** Run with no arguments on a TTY for a role-aware Host/Client guided control panel, or script cleanly with `--json`, `--yes` (`-y`), `-q`/`-v`, `--no-color`/`NO_COLOR`, automatic ASCII fallback on `LC_ALL=C`/`TERM=dumb`, Before→After config diffs, Problem/Why/Fix error cards, semantic exit codes (`0/1/2/3/130`), single-instance seat PID locking in `remote-chromium`, and `bash` tab completion for both `armath-remote-browser` and `remote-chromium`.
 - **Smooth Visuals:** Smart `fast` (`1280x720` fullscreen, 2.25x faster video) vs. `crisp` (native `1080p`) modes, `chacha20-poly1305` SSH without double-compression, `Tight` L2/Q7 encoding, `--disable-smooth-scrolling` (zero rubbery scroll lag), borderless Openbox, clipboard copy/paste (`vncconfig`), auto-relaunch loop (no empty black screen!), and WebGL SwiftShader (`Tinkercad` & `Scratch 3` work!).
 - **Isolated Low-Latency Audio:** Each Pi seat gets a silent virtual PulseAudio sink (`armath_pi_1`, `armath_pi_2`, ...) on Ubuntu so sound NEVER blasts from the Ubuntu PC's speakers, pulled over the existing SSH key connection straight into the Pi's pre-installed ALSA `aplay` (**0 kB extra Pi packages**; optional `96 kbps` `--audio opus` mode for busy Wi-Fi).
 
 ---
 
-## Step 1: Set Up the Ubuntu 64-bit Host PC (`armath-pc`)
+## Quick Start (Single-File Release — Recommended)
 
-Copy the folder to `armath-pc`:
-```powershell
-scp -r apps\armath-remote-browser armath@192.168.1.52:~/
+Build the single file once (or grab it from `dist/v0.3.0/`):
+```bash
+python3 scripts/build.py
 ```
 
-On `armath-pc`:
+### Step 1: Set Up the Ubuntu 64-bit Host PC (`armath-pc`)
+
+Copy **ONE** file to `armath-pc`:
+```powershell
+scp apps\armath-remote-browser\dist\v0.3.0\armath-remote-browser-v0.3.0.sh armath@192.168.1.52:~/
+```
+
+On `armath-pc` (no `chmod +x` needed!):
 ```bash
-cd ~/armath-remote-browser
-chmod +x armath-remote-browser install.sh uninstall.sh
-sudo ./install.sh
+sudo bash armath-remote-browser-v0.3.0.sh install-cli
 sudo armath-remote-browser host install --user armath --seats 1
 ```
-*(Want 2 or 3 Raspberry Pis to share the same Ubuntu PC simultaneously with separate profiles and audio? Pass `--seats 3` or manage seats anytime with `host seat list|add|remove|restart|reset-profile`!)*
+*(Or run directly without installing the CLI: `sudo bash armath-remote-browser-v0.3.0.sh host install --user armath --seats 1`. Want 2 or 3 Raspberry Pis to share the same Ubuntu PC simultaneously? Pass `--seats 3` or run `host seat add 2` later!)*
 
 ---
 
-## Step 2: Set Up Each Raspberry Pi Thin Client (`armathpi`)
+### Step 2: Set Up Each Raspberry Pi Thin Client (`armathpi`)
 
-Copy the folder to `armathpi`:
+Copy that **same ONE file** to `armathpi`:
 ```powershell
-scp -r apps\armath-remote-browser pi@192.168.1.100:~/
+scp apps\armath-remote-browser\dist\v0.3.0\armath-remote-browser-v0.3.0.sh pi@192.168.1.100:~/
 ```
 
 On `armathpi`:
 ```bash
-cd ~/armath-remote-browser
-chmod +x armath-remote-browser install.sh uninstall.sh
-sudo ./install.sh
+sudo bash armath-remote-browser-v0.3.0.sh install-cli
 armath-remote-browser client install --host armath@armath-pc.local --fallback-ip 192.168.1.52 --seat 1
 ```
 
 Now click **"Modern Chromium (Remote)"** on the Pi Desktop (or run `remote-chromium` — press **`F8`** inside fullscreen for the TigerVNC menu).
+
+---
+
+## Deploying Directly From Source (Developers)
+
+```bash
+python3 scripts/build.py          # Builds dist/v<VERSION>/armath-remote-browser-v<VERSION>.sh
+sudo ./install.sh                 # Builds the single file & installs it to /usr/local/bin/armath-remote-browser
+./uninstall.sh                    # Cleanly removes & restores baseline
+```
 
 ---
 
@@ -71,13 +85,13 @@ remote-chromium --audio off --windowed --quiet
 armath-remote-browser doctor
 armath-remote-browser doctor --json
 
-# Print Bash tab-completion script (auto-installed by sudo ./install.sh):
+# Print Bash tab-completion script (auto-installed by install-cli / sudo ./install.sh):
 armath-remote-browser completion bash
 
 # Cleanly remove without ever touching native Chromium 78 or legacy Chrome 77:
 sudo armath-remote-browser uninstall --mode host --remove-cli
 armath-remote-browser uninstall --mode client --remove-cli
-# (Optional flags: --purge-profiles  --purge-backups  --purge-flatpak  --yes; or run ./uninstall.sh)
+# (Optional flags: --purge-profiles  --purge-backups  --purge-flatpak  --yes)
 ```
 
 ### Global Flags & Exit Codes

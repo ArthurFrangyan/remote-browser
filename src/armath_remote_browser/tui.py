@@ -244,7 +244,7 @@ _armath_remote_browser_completions() {
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
 
-    local cmds="host client doctor status uninstall completion"
+    local cmds="host client doctor status install-cli uninstall completion"
     local global_opts="--help --version --color --no-color --quiet --verbose --yes"
 
     if [ "$COMP_CWORD" -eq 1 ]; then
@@ -278,6 +278,9 @@ _armath_remote_browser_completions() {
             ;;
         uninstall)
             COMPREPLY=( $(compgen -W "--mode --user --purge-flatpak --purge-profiles --purge-backups --remove-cli --dry-run --yes --root $global_opts" -- "$cur") )
+            ;;
+        install-cli)
+            COMPREPLY=( $(compgen -W "--dry-run --yes $global_opts" -- "$cur") )
             ;;
         completion)
             COMPREPLY=( $(compgen -W "bash" -- "$cur") )
