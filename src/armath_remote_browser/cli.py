@@ -1,41 +1,578 @@
-"""Command-line interface for armath-remote-browser (Python 3.6+ stdlib, zero PYTHONPATH)."""
+"""Best-practice POSIX/TUI CLI for armath-remote-browser (Python 3.6+ stdlib, zero PYTHONPATH)."""
 
 import argparse
+import json
 import os
 import sys
-from typing import List, Optional
+from typing import Callable, List, Optional, Tuple
 
 from . import __version__
-from .client_setup import install_client
+from .client_setup import install_client, read_client_config, update_client_config
 from .doctor import run_doctor
 from .host_setup import install_host, manage_host_seats
-from .sysutils import is_live_linux_root
+from .sysutils import detect_arch, is_live_linux_root, resolve_user_home
+from .tui import (
+    EXIT_ERROR,
+    EXIT_INTERRUPTED,
+    EXIT_OK,
+    EXIT_PERMISSION,
+    Console,
+    bash_completion_script,
+)
 from .uninstall import run_uninstall
 
 
-def _require_sudo_for_live(root_dir, dry_run, label):
-    # type: (str, bool, str) -> Optional[str]
+def _require_sudo_for_live(root_dir, dry_run, cmd_hint):
+    # type: (str, bool, str) -> Optional[Tuple[str, str, str]]
     if dry_run or not is_live_linux_root(root_dir):
         return None
     if hasattr(os, "geteuid") and os.geteuid() != 0:
-        return "{} requires root privileges on Linux. Please re-run with sudo.".format(label)
+        return (
+            "Administrator privileges required.",
+            "This operation installs packages or writes systemd/system files under /etc or /usr/local.",
+            "sudo {}".format(cmd_hint),
+        )
     return None
+
+
+def _make_console(args, stdout=None, stderr=None, stdin=None):
+    # type: (argparse.Namespace, Optional[object], Optional[object], Optional[object]) -> Console
+    color = "never" if getattr(args, "no_color", False) else getattr(args, "color", "auto")
+    return Console(
+        color_mode=color,
+        quiet=getattr(args, "quiet", False),
+        verbose=getattr(args, "verbose", False),
+        stdout=stdout,
+        stderr=stderr,
+        stdin=stdin,
+    )
+
+
+def _cmd_host_install(args, con, input_fn=None):
+    # type: (argparse.Namespace, Console, Optional[Callable[[str], str]]) -> int
+    sudo_err = _require_sudo_for_live(args.root, args.dry_run, "armath-remote-browser host install")
+    if sudo_err:
+        con.error_box(*sudo_err)
+        return EXIT_PERMISSION
+
+    con.banner(
+        "Armath Remote Browser v{} — Ubuntu Host Setup".format(__version__),
+        "64-bit Flatpak Chromium + TigerVNC localhost seats + isolated PulseAudio",
+    )
+    con.kv_table(
+        [
+            ("Desktop User", args.user),
+            ("Browser", args.browser),
+            ("Virtual Seats", "1..{} (127.0.0.1:5901..590{})".format(args.seats, args.seats)),
+            ("Geometry", args.geometry),
+            ("Mode", "DRY-RUN (no files changed)" if args.dry_run else "APPLY"),
+        ]
+    )
+
+    if not args.dry_run:
+        if not con.confirm(
+            "\nProceed with Ubuntu Host setup (legacy Google Chrome will NOT be modified)?",
+            default_yes=True,
+            assume_yes=getattr(args, "yes", False),
+            input_fn=input_fn,
+        ):
+            con.write_out("{} Cancelled — zero files were modified.".format(con.badge("SKIP", "CANCELLED")))
+            return EXIT_OK
+
+    res = install_host(
+        host_user=args.user,
+        seats=args.seats,
+        browser=args.browser,
+        geometry=args.geometry,
+        vnc_password_file=args.vnc_password_file,
+        root_dir=args.root,
+        dry_run=args.dry_run,
+    )
+    if not res.get("ok"):
+        con.error_box(
+            str(res.get("error", "Host setup failed.")),
+            why="Check network connectivity, architecture (x86_64 required), and APT health.",
+            fix="sudo armath-repo-guard diagnose && sudo armath-remote-browser doctor --mode host",
+        )
+        return EXIT_ERROR
+
+    con.section("Summary")
+    for note in res.get("notes", []):
+        con.write_out("  {} {}".format(con.badge("OK" if not args.dry_run else "INFO", "STEP"), note))
+    con.write_out("")
+    con.write_out(
+        "{} Host setup complete for seat(s) {}.".format(
+            con.badge("OK", "READY"), res.get("seats")
+        )
+    )
+    return EXIT_OK
+
+
+def _cmd_host_seat(args, con, input_fn=None):
+    # type: (argparse.Namespace, Console, Optional[Callable[[str], str]]) -> int
+    as_json = getattr(args, "json", False)
+
+    if args.action in ("add", "remove", "restart", "reset-profile"):
+        sudo_err = _require_sudo_for_live(
+            args.root, False, "armath-remote-browser host seat {} {}".format(args.action, args.seat_num or 1)
+        )
+        if sudo_err:
+            con.error_box(*sudo_err)
+            return EXIT_PERMISSION
+
+    if args.action == "reset-profile" and args.seat_num is not None:
+        if not con.confirm(
+            "Reset browser profile for seat :{} (clears tabs, history & sign-ins for that seat)?".format(args.seat_num),
+            default_yes=False,
+            assume_yes=getattr(args, "yes", False),
+            input_fn=input_fn,
+        ):
+            con.write_out("{} Cancelled — seat :{} profile was kept intact.".format(con.badge("SKIP", "CANCELLED"), args.seat_num))
+            return EXIT_OK
+
+    res = manage_host_seats(args.action, seat_num=args.seat_num, host_user=args.user, root_dir=args.root)
+    if not res.get("ok"):
+        con.error_box(
+            str(res.get("error", "Seat action failed.")),
+            fix="sudo armath-remote-browser host seat list",
+        )
+        return EXIT_ERROR
+
+    if as_json:
+        con.stdout.write(json.dumps(res, indent=2, sort_keys=True) + "\n")  # type: ignore
+        return EXIT_OK
+
+    if args.action == "list":
+        con.banner(
+            "Armath Remote Browser v{} — Virtual Seats".format(__version__),
+            "Host user: {} | Browser: {} | Geometry: {}".format(
+                res.get("host_user"), res.get("app_id"), res.get("geometry")
+            ),
+        )
+        details = res.get("seat_details", [])
+        if not details:
+            con.write_out("  {} No seats configured yet.".format(con.badge("WARN", "EMPTY")))
+        else:
+            for item in details:
+                prof_tag = con.badge("OK", "PROFILE") if item["profile_exists"] else con.badge("INFO", "FRESH")
+                con.write_out(
+                    "  Seat {:<2}  Display {:<4}  VNC 127.0.0.1:{:<5}  Sink {:<12}  {}".format(
+                        item["seat"], item["display"], item["vnc_port"], item["audio_sink"], prof_tag
+                    )
+                )
+        return EXIT_OK
+
+    if args.action == "restart":
+        con.write_out(
+            "{} Restarted seat :{} ({}).".format(con.badge("OK", "RESTARTED"), res.get("seat"), res.get("unit"))
+        )
+        return EXIT_OK
+
+    if args.action == "reset-profile":
+        con.write_out(
+            "{} Reset Chromium profile for seat :{} ({}).".format(
+                con.badge("OK", "RESET"), res.get("seat"), res.get("profile_dir")
+            )
+        )
+        return EXIT_OK
+
+    con.write_out(
+        "{} Seat {} complete. Active seats for {}: {}".format(
+            con.badge("OK", args.action.upper()), args.seat_num, res.get("host_user", args.user), res.get("seats")
+        )
+    )
+    return EXIT_OK
+
+
+def _cmd_client_install(args, con, input_fn=None):
+    # type: (argparse.Namespace, Console, Optional[Callable[[str], str]]) -> int
+    con.banner(
+        "Armath Remote Browser v{} — Raspberry Pi Client Setup".format(__version__),
+        "~585 kB tigervnc-viewer + 1-click remote-chromium launcher + isolated audio",
+    )
+    con.kv_table(
+        [
+            ("Ubuntu Host", args.host),
+            ("Fallback IP", args.fallback_ip or "(none)"),
+            ("Seat", ":{}".format(args.seat)),
+            ("Visual Profile", "{} (quality={}, compress={})".format(args.profile, args.quality, args.compress)),
+            ("Audio Mode", args.audio),
+            ("Window Mode", "windowed" if args.windowed else "fullscreen (F8 for VNC menu)"),
+            ("Mode", "DRY-RUN (no files changed)" if args.dry_run else "APPLY"),
+        ]
+    )
+
+    if not args.dry_run:
+        if not con.confirm(
+            "\nInstall Raspberry Pi thin client (native Chromium 78 will NOT be modified)?",
+            default_yes=True,
+            assume_yes=getattr(args, "yes", False),
+            input_fn=input_fn,
+        ):
+            con.write_out("{} Cancelled — zero files were modified.".format(con.badge("SKIP", "CANCELLED")))
+            return EXIT_OK
+
+    res = install_client(
+        host_spec=args.host,
+        fallback_ip=args.fallback_ip,
+        seat=args.seat,
+        profile=args.profile,
+        audio_mode=args.audio,
+        quality=args.quality,
+        compress=args.compress,
+        fullscreen=not args.windowed,
+        sync_vnc_passwd=not args.no_passwd_sync,
+        client_user=args.user,
+        root_dir=args.root,
+        dry_run=args.dry_run,
+    )
+    if not res.get("ok"):
+        con.error_box(
+            str(res.get("error", "Client setup failed.")),
+            why="Ensure the Pi has network access or run `sudo armath-repo-guard apply` if APT returned 404.",
+            fix="armath-remote-browser doctor --mode client",
+        )
+        return EXIT_ERROR
+
+    con.section("Summary")
+    for note in res.get("notes", []):
+        con.write_out("  {} {}".format(con.badge("OK" if not args.dry_run else "INFO", "STEP"), note))
+    con.write_out("")
+    con.write_out(
+        "{} Raspberry Pi client ready! Click 'Modern Chromium (Remote)' or run: remote-chromium".format(
+            con.badge("OK", "READY")
+        )
+    )
+    return EXIT_OK
+
+
+def _cmd_client_config(args, con, input_fn=None):
+    # type: (argparse.Namespace, Console, Optional[Callable[[str], str]]) -> int
+    as_json = getattr(args, "json", False)
+    wants_edit = any(
+        val is not None
+        for val in (
+            args.host,
+            args.fallback_ip,
+            args.seat,
+            args.profile,
+            args.audio,
+            args.quality,
+            args.compress,
+            args.fullscreen,
+        )
+    )
+
+    # First preview changes cleanly without writing yet
+    preview = update_client_config(
+        host_spec=args.host,
+        fallback_ip=args.fallback_ip,
+        seat=args.seat,
+        profile=args.profile,
+        audio_mode=args.audio,
+        quality=args.quality,
+        compress=args.compress,
+        fullscreen=args.fullscreen,
+        client_user=args.user,
+        root_dir=args.root,
+        dry_run=True,
+    )
+    if not preview.get("ok"):
+        con.error_box(
+            str(preview.get("error", "Cannot read client configuration.")),
+            fix=str(preview.get("fix", "armath-remote-browser client install --host armath@armath-pc.local")),
+        )
+        return EXIT_ERROR
+
+    if not wants_edit:
+        if as_json:
+            payload = {
+                "ok": True,
+                "config_path": preview["config_path"],
+                "config": preview["config"],
+            }
+            con.stdout.write(json.dumps(payload, indent=2, sort_keys=True) + "\n")  # type: ignore
+            return EXIT_OK
+        cfg = preview["config"]
+        con.banner("Armath Remote Browser v{} — Pi Client Config".format(__version__), str(preview["config_path"]))
+        con.kv_table(
+            [
+                ("Host", "{}@{}".format(cfg.get("HOST_USER", "armath"), cfg.get("PRIMARY_HOST", "?"))),
+                ("Fallback IP", cfg.get("FALLBACK_IP", "") or "(none)"),
+                ("Seat", ":{}".format(cfg.get("SEAT", "1"))),
+                ("Visual Profile", cfg.get("PROFILE", "fast")),
+                ("Audio Mode", cfg.get("AUDIO_MODE", "pcm")),
+                ("Tight Quality / Compress", "{} / {}".format(cfg.get("QUALITY_LEVEL", "7"), cfg.get("COMPRESS_LEVEL", "2"))),
+                ("Fullscreen", "yes" if cfg.get("FULLSCREEN", "1") == "1" else "no (windowed)"),
+            ]
+        )
+        return EXIT_OK
+
+    changes = preview.get("changes", [])
+    if not changes:
+        if as_json:
+            con.stdout.write(json.dumps(preview, indent=2, sort_keys=True) + "\n")  # type: ignore
+        else:
+            con.write_out("{} Client configuration already matches requested settings.".format(con.badge("OK", "UNCHANGED")))
+        return EXIT_OK
+
+    if not as_json:
+        con.diff_box(
+            "Client Config Changes ({})".format(preview["config_path"]),
+            [(k, "{}={}".format(k, old_v), "{}={}".format(k, new_v)) for k, old_v, new_v in changes],
+        )
+
+    if args.dry_run:
+        if as_json:
+            con.stdout.write(json.dumps(preview, indent=2, sort_keys=True) + "\n")  # type: ignore
+        else:
+            con.write_out("\n{} Dry-run complete — zero files were modified.".format(con.badge("INFO", "DRY-RUN")))
+        return EXIT_OK
+
+    if not as_json and not con.confirm(
+        "\nSave these client settings?",
+        default_yes=True,
+        assume_yes=getattr(args, "yes", False),
+        input_fn=input_fn,
+    ):
+        con.write_out("{} Cancelled — client.conf was not modified.".format(con.badge("SKIP", "CANCELLED")))
+        return EXIT_OK
+
+    applied = update_client_config(
+        host_spec=args.host,
+        fallback_ip=args.fallback_ip,
+        seat=args.seat,
+        profile=args.profile,
+        audio_mode=args.audio,
+        quality=args.quality,
+        compress=args.compress,
+        fullscreen=args.fullscreen,
+        client_user=args.user,
+        root_dir=args.root,
+        dry_run=False,
+    )
+    if as_json:
+        con.stdout.write(json.dumps(applied, indent=2, sort_keys=True) + "\n")  # type: ignore
+        return EXIT_OK
+
+    con.write_out(
+        "{} Updated {} ({} setting(s) changed).".format(
+            con.badge("OK", "SAVED"), applied["config_path"], len(changes)
+        )
+    )
+    return EXIT_OK
+
+
+def _cmd_doctor(args, con):
+    # type: (argparse.Namespace, Console) -> int
+    res = run_doctor(mode=args.mode, user=args.user, root_dir=args.root)
+    if getattr(args, "json", False):
+        payload = {
+            "version": __version__,
+            "ok": res["ok"],
+            "mode": res["mode"],
+            "checks": [
+                {"level": lvl, "name": name, "detail": detail}
+                for lvl, name, detail in res["checks"]
+            ],
+        }
+        con.stdout.write(json.dumps(payload, indent=2, sort_keys=True) + "\n")  # type: ignore
+        return EXIT_OK if res["ok"] else EXIT_ERROR
+
+    con.banner(
+        "Armath Remote Browser v{} — Health Doctor".format(__version__),
+        "Mode: {}".format(res["mode"]),
+    )
+    con.section("Checks")
+    for lvl, name, detail in res["checks"]:
+        con.write_out("  {} {:<20} {}".format(con.badge(lvl), name, detail))
+
+    con.write_out("")
+    if res["ok"]:
+        con.write_out("{} All critical checks passed.".format(con.badge("OK", "HEALTHY")))
+        return EXIT_OK
+    con.error_box(
+        "One or more critical checks failed.",
+        why="Inspect the [FAIL] rows above (missing package, stopped host, or SSH key not copied).",
+        fix=(
+            "sudo armath-remote-browser host install"
+            if res["mode"] == "host"
+            else "armath-remote-browser client install --host armath@armath-pc.local"
+        ),
+    )
+    return EXIT_ERROR
+
+
+def _cmd_uninstall(args, con, input_fn=None):
+    # type: (argparse.Namespace, Console, Optional[Callable[[str], str]]) -> int
+    destructive = bool(args.purge_flatpak or args.purge_profiles or args.purge_backups or args.remove_cli)
+    if not args.dry_run:
+        prompt = (
+            "Uninstall armath-remote-browser AND purge requested data/CLI?"
+            if destructive
+            else "Uninstall armath-remote-browser and restore original baseline (Chromium 78 / Chrome 77 stay untouched)?"
+        )
+        if not con.confirm(
+            prompt,
+            default_yes=not destructive,
+            assume_yes=getattr(args, "yes", False),
+            input_fn=input_fn,
+        ):
+            con.write_out("{} Cancelled — nothing was removed.".format(con.badge("SKIP", "CANCELLED")))
+            return EXIT_OK
+
+    res = run_uninstall(
+        mode=args.mode,
+        user=args.user,
+        purge_flatpak=args.purge_flatpak,
+        purge_profiles=args.purge_profiles,
+        purge_backups=args.purge_backups,
+        remove_cli=args.remove_cli,
+        root_dir=args.root,
+        dry_run=args.dry_run,
+    )
+    con.banner(
+        "Armath Remote Browser v{} — Uninstall ({})".format(__version__, res["mode"]),
+        "DRY-RUN preview" if args.dry_run else "Baseline restored & cleanup complete",
+    )
+    for p in res.get("restored", []):
+        con.write_out("  {} restored: {}".format(con.badge("OK", "RESTORED"), p))
+    for p in res.get("removed", []):
+        con.write_out("  {} removed:  {}".format(con.badge("INFO", "REMOVED"), p))
+    for n in res.get("notes", []):
+        con.write_out("  {} {}".format(con.badge("INFO", "NOTE"), n))
+    con.write_out("")
+    con.write_out("{} Uninstall ({}) complete.".format(con.badge("OK", "DONE"), res["mode"]))
+    return EXIT_OK
+
+
+def _interactive_menu(args, con, input_fn=None):
+    # type: (argparse.Namespace, Console, Optional[Callable[[str], str]]) -> int
+    uname = os.environ.get("SUDO_USER") or os.environ.get("USER") or "pi"
+    home = resolve_user_home(uname, root_dir=args.root)
+    cfg_dir = os.path.join(home, ".config", "armath-remote-browser")
+    is_host = os.path.isfile(os.path.join(cfg_dir, "host.json")) or (
+        not os.path.isfile(os.path.join(cfg_dir, "client.conf")) and detect_arch() in ("x86_64", "amd64")
+    )
+    role_label = "Ubuntu 64-bit Host" if is_host else "Raspberry Pi Thin Client"
+
+    extra = []  # type: List[str]
+    if getattr(args, "no_color", False):
+        extra.append("--no-color")
+    elif getattr(args, "color", "auto") != "auto":
+        extra.extend(["--color", args.color])
+    if getattr(args, "quiet", False):
+        extra.append("--quiet")
+    if getattr(args, "verbose", False):
+        extra.append("--verbose")
+
+    con.banner(
+        "Armath Remote Browser v{} — Terminal Control Panel".format(__version__),
+        "Detected role: {}  |  Zero-dependency Python 3.6+ CLI".format(role_label),
+    )
+
+    if is_host:
+        choice = con.menu_prompt(
+            "Host Actions",
+            [
+                ("1", "Run Health Doctor (read-only: systemd, VNC, audio sink, Chrome 77)"),
+                ("2", "List virtual Pi seats (:1..:8)"),
+                ("3", "Install / Repair Ubuntu Host (Flatpak Chromium + TigerVNC + Audio)"),
+                ("4", "Uninstall cleanly (restores original baseline)"),
+                ("5", "Print Bash tab-completion script"),
+            ],
+            input_fn=input_fn,
+        )
+        if choice == "q":
+            return EXIT_OK
+        if choice == "1":
+            return main(["doctor", "--mode", "host", "--root", args.root] + extra)
+        if choice == "2":
+            return main(["host", "seat", "list", "--root", args.root] + extra)
+        if choice == "3":
+            return main(["host", "install", "--root", args.root] + extra)
+        if choice == "4":
+            return main(["uninstall", "--mode", "host", "--root", args.root] + extra)
+        if choice == "5":
+            con.stdout.write(bash_completion_script())  # type: ignore
+            return EXIT_OK
+        return EXIT_OK
+
+    choice = con.menu_prompt(
+        "Client Actions",
+        [
+            ("1", "Run Health Doctor (read-only: host reachability, SSH, VNC, audio, Chromium 78)"),
+            ("2", "View current Raspberry Pi client settings (profile, audio, seat)"),
+            ("3", "Switch visual profile to crisp (1080p) or fast (720p)"),
+            ("4", "Uninstall cleanly (restores original baseline)"),
+            ("5", "Print Bash tab-completion script"),
+        ],
+        input_fn=input_fn,
+    )
+    if choice == "q":
+        return EXIT_OK
+    if choice == "1":
+        return main(["doctor", "--mode", "client", "--root", args.root] + extra)
+    if choice == "2":
+        return main(["client", "config", "--root", args.root] + extra)
+    if choice == "3":
+        _, cur = read_client_config(root_dir=args.root)
+        next_prof = "crisp" if cur.get("PROFILE", "fast") == "fast" else "fast"
+        return main(["client", "config", "--profile", next_prof, "--root", args.root] + extra)
+    if choice == "4":
+        return main(["uninstall", "--mode", "client", "--root", args.root] + extra)
+    if choice == "5":
+        con.stdout.write(bash_completion_script())  # type: ignore
+        return EXIT_OK
+    return EXIT_OK
 
 
 def build_parser():
     # type: () -> argparse.ArgumentParser
+    def _make_shared(suppress_defaults):
+        # type: (bool) -> argparse.ArgumentParser
+        p = argparse.ArgumentParser(add_help=False)
+        d_col = argparse.SUPPRESS if suppress_defaults else "auto"
+        d_bool = argparse.SUPPRESS if suppress_defaults else False
+        p.add_argument("--color", choices=["auto", "always", "never"], default=d_col, help="ANSI color output (respects NO_COLOR).")
+        p.add_argument("--no-color", action="store_true", default=d_bool, help="Disable ANSI colors (same as --color never / NO_COLOR=1).")
+        p.add_argument("-q", "--quiet", action="store_true", default=d_bool, help="Suppress non-essential output.")
+        p.add_argument("-v", "--verbose", action="store_true", default=d_bool, help="Show detailed logs.")
+        p.add_argument("-y", "--yes", action="store_true", default=d_bool, help="Skip interactive confirmation prompts.")
+        return p
+
+    shared_root = _make_shared(suppress_defaults=False)
+    shared_sub = _make_shared(suppress_defaults=True)
+
+    epilog = (
+        "Examples:\n"
+        "  armath-remote-browser                                     Open interactive terminal control panel\n"
+        "  sudo armath-remote-browser host install --seats 2         Set up Ubuntu Host with 2 isolated Pi seats\n"
+        "  sudo armath-remote-browser host seat list                 List configured Pi seats & audio sinks\n"
+        "  sudo armath-remote-browser host seat reset-profile 1      Reset seat :1 browser profile between classes\n"
+        "  armath-remote-browser client install --host armath@armath-pc.local --fallback-ip 192.168.1.52\n"
+        "  armath-remote-browser client config --profile crisp       Switch Pi client to crisp 1080p (shows diff)\n"
+        "  armath-remote-browser doctor --json                       Machine-readable JSON health report\n\n"
+        "Exit Codes:\n"
+        "  0 = Success   1 = Health/Runtime Error   2 = Bad Arguments\n"
+        "  3 = Needs sudo   130 = Cancelled (Ctrl+C)\n"
+    )
     parser = argparse.ArgumentParser(
         prog="armath-remote-browser",
+        parents=[shared_root],
+        formatter_class=argparse.RawDescriptionHelpFormatter,
         description="Remote Modern Browser for Raspberry Pi (Ubuntu 64-bit Host + 32-bit Pi Client, smooth WebGL visuals + isolated audio).",
+        epilog=epilog,
     )
-    parser.add_argument("--version", action="version", version="armath-remote-browser {}".format(__version__))
+    parser.add_argument("-V", "--version", action="version", version="armath-remote-browser {}".format(__version__))
+    parser.add_argument("--root", default="/", help=argparse.SUPPRESS)
     sub = parser.add_subparsers(dest="command")
 
     # HOST subcommands
-    p_host = sub.add_parser("host", help="Configure and manage the 64-bit Ubuntu Browser Host PC.")
+    p_host = sub.add_parser("host", parents=[shared_sub], help="Configure and manage the 64-bit Ubuntu Browser Host PC.")
     host_sub = p_host.add_subparsers(dest="host_action")
 
-    p_h_inst = host_sub.add_parser("install", help="Install Flatpak Chromium, TigerVNC, Openbox, isolated PulseAudio & systemd seats.")
+    p_h_inst = host_sub.add_parser("install", parents=[shared_sub], help="Install Flatpak Chromium, TigerVNC, Openbox, isolated PulseAudio & systemd seats.")
     p_h_inst.add_argument("--user", default=os.environ.get("SUDO_USER") or "armath", help="Desktop username owning VNC seats (default: armath).")
     p_h_inst.add_argument("--seats", type=int, default=1, help="Number of isolated Pi seats :1..:N to enable (default: 1).")
     p_h_inst.add_argument("--browser", choices=["chromium", "chrome"], default="chromium", help="Flatpak browser (default: chromium, 100%% open-source).")
@@ -44,17 +581,18 @@ def build_parser():
     p_h_inst.add_argument("--root", default="/", help="System root directory (for testing).")
     p_h_inst.add_argument("--dry-run", action="store_true", help="Preview changes without modifying the machine.")
 
-    p_h_seat = host_sub.add_parser("seat", help="List, add, or remove virtual Raspberry Pi seats (:1..:8).")
-    p_h_seat.add_argument("action", choices=["list", "add", "remove"])
+    p_h_seat = host_sub.add_parser("seat", parents=[shared_sub], help="List, add, remove, restart, or reset-profile on virtual Pi seats (:1..:8).")
+    p_h_seat.add_argument("action", choices=["list", "add", "remove", "restart", "reset-profile"])
     p_h_seat.add_argument("seat_num", nargs="?", type=int, default=None, help="Seat number (1..8).")
     p_h_seat.add_argument("--user", default=os.environ.get("SUDO_USER") or "armath")
+    p_h_seat.add_argument("--json", action="store_true", help="Emit machine-readable JSON on stdout.")
     p_h_seat.add_argument("--root", default="/")
 
     # CLIENT subcommands
-    p_client = sub.add_parser("client", help="Configure a 32-bit Raspberry Pi thin client (~585 kB).")
+    p_client = sub.add_parser("client", parents=[shared_sub], help="Configure and tune a 32-bit Raspberry Pi thin client (~585 kB).")
     client_sub = p_client.add_subparsers(dest="client_action")
 
-    p_c_inst = client_sub.add_parser("install", help="Install tigervnc-viewer, SSH keys, and 1-click remote-chromium launcher.")
+    p_c_inst = client_sub.add_parser("install", parents=[shared_sub], help="Install tigervnc-viewer, SSH keys, and 1-click remote-chromium launcher.")
     p_c_inst.add_argument("--host", default="armath@armath-pc.local", help="Host spec user@hostname (default: armath@armath-pc.local).")
     p_c_inst.add_argument("--fallback-ip", default="", help="Optional fallback LAN IP if mDNS (.local) is blocked (e.g. 192.168.1.52).")
     p_c_inst.add_argument("--seat", type=int, default=1, help="Seat number on Ubuntu Host (:1, :2, ... default: 1).")
@@ -68,114 +606,92 @@ def build_parser():
     p_c_inst.add_argument("--root", default="/")
     p_c_inst.add_argument("--dry-run", action="store_true", help="Preview changes without modifying the Pi.")
 
+    p_c_cfg = client_sub.add_parser("config", parents=[shared_sub], help="Inspect or update Pi client settings (profile, audio, seat, host) with live diff.")
+    p_c_cfg.add_argument("--host", default=None, help="Update host spec user@hostname.")
+    p_c_cfg.add_argument("--fallback-ip", default=None, help="Update fallback LAN IP.")
+    p_c_cfg.add_argument("--seat", type=int, default=None, help="Update seat number (1..8).")
+    p_c_cfg.add_argument("--profile", choices=["fast", "crisp"], default=None, help="Switch visual profile (fast=720p, crisp=native).")
+    p_c_cfg.add_argument("--audio", choices=["pcm", "opus", "off"], default=None, help="Switch isolated audio mode.")
+    p_c_cfg.add_argument("--quality", type=int, default=None, help="Update Tight JPEG quality 1..9.")
+    p_c_cfg.add_argument("--compress", type=int, default=None, help="Update Tight zlib compression 0..9.")
+    win_grp = p_c_cfg.add_mutually_exclusive_group()
+    win_grp.add_argument("--fullscreen", dest="fullscreen", action="store_true", default=None, help="Launch fullscreen.")
+    win_grp.add_argument("--windowed", dest="fullscreen", action="store_false", default=None, help="Launch windowed.")
+    p_c_cfg.add_argument("--json", action="store_true", help="Emit machine-readable JSON on stdout.")
+    p_c_cfg.add_argument("--dry-run", action="store_true", help="Preview diff without saving.")
+    p_c_cfg.add_argument("--user", default=None)
+    p_c_cfg.add_argument("--root", default="/")
+
     # DOCTOR / STATUS
     for cmd_name in ("doctor", "status"):
-        p_doc = sub.add_parser(cmd_name, help="Run end-to-end health checks for network, SSH, VNC, audio sink, and legacy browsers.")
+        p_doc = sub.add_parser(cmd_name, parents=[shared_sub], help="Run end-to-end health checks for network, SSH, VNC, audio sink, and legacy browsers.")
         p_doc.add_argument("--mode", choices=["auto", "host", "client"], default="auto")
         p_doc.add_argument("--user", default=None)
+        p_doc.add_argument("--json", action="store_true", help="Emit machine-readable JSON on stdout.")
         p_doc.add_argument("--root", default="/")
 
     # UNINSTALL
-    p_un = sub.add_parser("uninstall", help="Cleanly remove armath-remote-browser without touching Chromium 78 or Chrome 77.")
+    p_un = sub.add_parser("uninstall", parents=[shared_sub], help="Cleanly remove armath-remote-browser without touching Chromium 78 or Chrome 77.")
     p_un.add_argument("--mode", choices=["auto", "host", "client"], default="auto")
     p_un.add_argument("--user", default=None)
     p_un.add_argument("--purge-flatpak", action="store_true", help="(Host only) Also uninstall Flatpak Chromium.")
     p_un.add_argument("--purge-profiles", action="store_true", help="(Host only) Also delete isolated chromium-pi-* browser profiles.")
     p_un.add_argument("--purge-backups", action="store_true", help="Also delete archived baseline backup folders.")
-    p_un.add_argument("--remove-cli", action="store_true", help="Also remove /opt/armath-remote-browser & /usr/local/bin/armath-remote-browser.")
+    p_un.add_argument("--remove-cli", action="store_true", help="Also remove /opt, /usr/local/bin & bash completion.")
     p_un.add_argument("--root", default="/")
     p_un.add_argument("--dry-run", action="store_true")
+
+    # COMPLETION
+    p_comp = sub.add_parser("completion", parents=[shared_sub], help="Print shell tab-completion script (e.g. `completion bash`).")
+    p_comp.add_argument("shell", choices=["bash"], help="Target shell (bash).")
 
     return parser
 
 
-def main(argv=None):
-    # type: (Optional[List[str]]) -> int
+def main(argv=None, stdout=None, stderr=None, stdin=None, input_fn=None):
+    # type: (Optional[List[str]], Optional[object], Optional[object], Optional[object], Optional[Callable[[str], str]]) -> int
     parser = build_parser()
     args = parser.parse_args(argv)
+    con = _make_console(args, stdout=stdout, stderr=stderr, stdin=stdin)
 
-    if args.command == "host":
-        if args.host_action == "install":
-            err = _require_sudo_for_live(args.root, args.dry_run, "host install")
-            if err:
-                sys.stderr.write("ERROR: {}\n".format(err))
-                return 1
-            res = install_host(
-                host_user=args.user,
-                seats=args.seats,
-                browser=args.browser,
-                geometry=args.geometry,
-                vnc_password_file=args.vnc_password_file,
-                root_dir=args.root,
-                dry_run=args.dry_run,
-            )
-            if not res.get("ok"):
-                sys.stderr.write("ERROR: {}\n".format(res.get("error")))
-                return 1
-            for n in res.get("notes", []):
-                print("  * {}".format(n))
-            print("OK: Host setup complete for seat(s) {}.".format(res.get("seats")))
-            return 0
-        if args.host_action == "seat":
-            res = manage_host_seats(args.action, seat_num=args.seat_num, host_user=args.user, root_dir=args.root)
-            if not res.get("ok"):
-                sys.stderr.write("ERROR: {}\n".format(res.get("error")))
-                return 1
-            print("Configured seats for {}: {}".format(res.get("host_user", args.user), res.get("seats")))
-            return 0
-        parser.parse_args(["host", "--help"])
-        return 0
+    try:
+        if args.command is None:
+            if con.interactive or input_fn is not None:
+                return _interactive_menu(args, con, input_fn=input_fn)
+            parser.print_help(con.stdout)  # type: ignore
+            return EXIT_OK
 
-    if args.command == "client":
-        if args.client_action == "install":
-            res = install_client(
-                host_spec=args.host,
-                fallback_ip=args.fallback_ip,
-                seat=args.seat,
-                profile=args.profile,
-                audio_mode=args.audio,
-                quality=args.quality,
-                compress=args.compress,
-                fullscreen=not args.windowed,
-                sync_vnc_passwd=not args.no_passwd_sync,
-                client_user=args.user,
-                root_dir=args.root,
-                dry_run=args.dry_run,
-            )
-            if not res.get("ok"):
-                sys.stderr.write("ERROR: {}\n".format(res.get("error")))
-                return 1
-            for n in res.get("notes", []):
-                print("  * {}".format(n))
-            print("OK: Raspberry Pi client ready! Click 'Modern Chromium (Remote)' or run: remote-chromium")
-            return 0
-        parser.parse_args(["client", "--help"])
-        return 0
+        if args.command == "completion":
+            con.stdout.write(bash_completion_script())  # type: ignore
+            return EXIT_OK
 
-    if args.command in ("doctor", "status"):
-        res = run_doctor(mode=args.mode, user=args.user, root_dir=args.root)
-        print("=== Armath Remote Browser v{} Doctor ({}) ===".format(__version__, res["mode"]))
-        for lvl, name, detail in res["checks"]:
-            print("[{:4s}] {:20s}: {}".format(lvl, name, detail))
-        return 0 if res["ok"] else 1
+        if args.command == "host":
+            if args.host_action == "install":
+                return _cmd_host_install(args, con, input_fn=input_fn)
+            if args.host_action == "seat":
+                return _cmd_host_seat(args, con, input_fn=input_fn)
+            parser.parse_args(["host", "--help"])
+            return EXIT_OK
 
-    if args.command == "uninstall":
-        res = run_uninstall(
-            mode=args.mode,
-            user=args.user,
-            purge_flatpak=args.purge_flatpak,
-            purge_profiles=args.purge_profiles,
-            purge_backups=args.purge_backups,
-            remove_cli=args.remove_cli,
-            root_dir=args.root,
-            dry_run=args.dry_run,
-        )
-        for p in res.get("removed", []):
-            print("  removed: {}".format(p))
-        for n in res.get("notes", []):
-            print("  * {}".format(n))
-        print("OK: Uninstall ({}) complete.".format(res["mode"]))
-        return 0
+        if args.command == "client":
+            if args.client_action == "install":
+                return _cmd_client_install(args, con, input_fn=input_fn)
+            if args.client_action == "config":
+                return _cmd_client_config(args, con, input_fn=input_fn)
+            parser.parse_args(["client", "--help"])
+            return EXIT_OK
 
-    parser.print_help()
-    return 0
+        if args.command in ("doctor", "status"):
+            return _cmd_doctor(args, con)
+
+        if args.command == "uninstall":
+            return _cmd_uninstall(args, con, input_fn=input_fn)
+
+        parser.print_help(con.stdout)  # type: ignore
+        return EXIT_OK
+    except KeyboardInterrupt:
+        con.clear_progress()
+        con.write_err("\nCancelled by user (Ctrl+C).")
+        return EXIT_INTERRUPTED
+    except BrokenPipeError:
+        return EXIT_OK

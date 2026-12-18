@@ -156,6 +156,11 @@ COMPRESS_LEVEL="2"
 FULLSCREEN="1"
 PASSWD_FILE="$HOME/.config/armath-remote-browser/passwd"
 OPEN_URL=""
+QUIET="0"
+USE_COLOR="1"
+if [ -n "${NO_COLOR:-}" ] || [ "${TERM:-}" = "dumb" ] || [ ! -t 2 ]; then
+  USE_COLOR="0"
+fi
 
 if [ -f "$CONF_FILE" ]; then
   # shellcheck disable=SC1090
@@ -172,14 +177,27 @@ while [ $# -gt 0 ]; do
     --host) PRIMARY_HOST="$2"; shift 2 ;;
     --fallback-ip) FALLBACK_IP="$2"; shift 2 ;;
     --url) OPEN_URL="$2"; shift 2 ;;
+    -q|--quiet) QUIET="1"; shift ;;
+    --no-color) USE_COLOR="0"; shift ;;
     http://*|https://*) OPEN_URL="$1"; shift ;;
     -h|--help)
-      echo "Usage: remote-chromium [--seat N] [--profile fast|crisp] [--audio pcm|opus|off] [--windowed] [URL]"
+      echo "Usage: remote-chromium [--seat N] [--profile fast|crisp] [--audio pcm|opus|off] [--windowed] [--quiet] [--no-color] [URL]"
       exit 0
       ;;
     *) shift ;;
   esac
 done
+
+log_step() {
+  [ "$QUIET" = "1" ] && return 0
+  local tag="$1"
+  local msg="$2"
+  if [ "$USE_COLOR" = "1" ]; then
+    printf '\033[1;36m%s\033[0m %s\n' "$tag" "$msg" >&2
+  else
+    printf '%s %s\n' "$tag" "$msg" >&2
+  fi
+}
 
 show_err() {
   local msg="$1"
@@ -188,6 +206,37 @@ show_err() {
     zenity --error --title="Modern Chromium (Remote)" --text="$msg" --width=420 >/dev/null 2>&1 || true
   fi
 }
+
+# Prevent duplicate concurrent launcher instances for the same seat
+LOCK_DIR="$HOME/.cache/armath-remote-browser"
+LOCK_FILE="$LOCK_DIR/seat-${SEAT}.pid"
+mkdir -p "$LOCK_DIR"
+if [ -f "$LOCK_FILE" ]; then
+  OLD_PID="$(cat "$LOCK_FILE" 2>/dev/null || true)"
+  if [ -n "$OLD_PID" ] && kill -0 "$OLD_PID" 2>/dev/null; then
+    log_step "[OK]" "Modern Chromium (seat :${SEAT}) is already running (PID ${OLD_PID})."
+    exit 0
+  fi
+  rm -f "$LOCK_FILE"
+fi
+echo "$$" > "$LOCK_FILE"
+
+TUNNEL_PID=""
+AUDIO_PID=""
+
+cleanup() {
+  if [ -n "$AUDIO_PID" ]; then
+    # Kill child ssh/parec/aplay processes BEFORE killing subshell so they never re-parent to PID 1!
+    pkill -P "$AUDIO_PID" 2>/dev/null || true
+    kill "$AUDIO_PID" 2>/dev/null || true
+  fi
+  if [ -n "$TUNNEL_PID" ]; then
+    kill "$TUNNEL_PID" 2>/dev/null || true
+  fi
+  rm -f "$LOCK_FILE" 2>/dev/null || true
+  rmdir "$LOCK_DIR" 2>/dev/null || true
+}
+trap cleanup EXIT INT TERM HUP
 
 probe_tcp22() {
   local h="$1"
@@ -203,6 +252,7 @@ except OSError:
 ' "$h"
 }
 
+log_step "[1/4]" "Finding Ubuntu host ($PRIMARY_HOST${FALLBACK_IP:+ / $FALLBACK_IP})..."
 TARGET_HOST=""
 if probe_tcp22 "$PRIMARY_HOST"; then
   TARGET_HOST="$PRIMARY_HOST"
@@ -278,6 +328,7 @@ if command -v pactl >/dev/null 2>&1; then
 fi
 "
 
+log_step "[2/4]" "Checking virtual display :${SEAT} and isolated audio sink on ${TARGET}..."
 if ! ssh "${SSH_OPTS[@]}" "$TARGET" "$REMOTE_BOOT_CMD"; then
   show_err "SSH login to $TARGET failed or remote display :$SEAT could not start. Run: armath-remote-browser doctor"
   exit 1
@@ -288,22 +339,8 @@ if [ -n "$OPEN_URL" ]; then
   ssh "${SSH_OPTS[@]}" "$TARGET" "DISPLAY=:${SEAT} PULSE_SINK=armath_pi_${SEAT} flatpak run --socket=pulseaudio --env=PULSE_SINK=armath_pi_${SEAT} org.chromium.Chromium --user-data-dir=\"\$HOME/.var/app/org.chromium.Chromium/config/chromium-pi-${SEAT}\" $(printf '%q' "$OPEN_URL") >/dev/null 2>&1 &" || true
 fi
 
-TUNNEL_PID=""
-AUDIO_PID=""
-
-cleanup() {
-  if [ -n "$AUDIO_PID" ]; then
-    # Kill child ssh/parec/aplay processes BEFORE killing subshell so they never re-parent to PID 1!
-    pkill -P "$AUDIO_PID" 2>/dev/null || true
-    kill "$AUDIO_PID" 2>/dev/null || true
-  fi
-  if [ -n "$TUNNEL_PID" ]; then
-    kill "$TUNNEL_PID" 2>/dev/null || true
-  fi
-}
-trap cleanup EXIT INT TERM HUP
-
 # Open fast, no-double-compression SSH tunnel for VNC
+log_step "[3/4]" "Opening fast SSH tunnel (chacha20-poly1305, seat :${SEAT}, ${GEOM})..."
 ssh "${SSH_OPTS[@]}" -N -o ExitOnForwardFailure=yes -L "127.0.0.1:${LOCAL_PORT}:127.0.0.1:${REMOTE_PORT}" "$TARGET" &
 TUNNEL_PID=$!
 
@@ -365,6 +402,7 @@ start_audio_stream() {
 
 start_audio_stream
 
+log_step "[4/4]" "Launching Modern Chromium (seat :${SEAT}, profile=${PROFILE}, audio=${AUDIO_MODE}) — press F8 for VNC menu."
 VIEWER_ARGS=(
   -AutoSelect=0
   -PreferredEncoding=Tight

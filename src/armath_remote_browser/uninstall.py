@@ -207,12 +207,14 @@ def run_uninstall(
             notes.append("Purged archived client baseline backups (--purge-backups requested).")
 
         _rm(cfg_dir)
+        _rm(os.path.join(home, ".cache", "armath-remote-browser"))
         notes.append("Native Raspberry Pi Chromium 78 and SSH keys (~/.ssh) were NEVER modified or removed.")
 
     if remove_cli:
         _rm(os.path.join(root_dir, "usr", "local", "bin", "armath-remote-browser"))
         _rm(os.path.join(root_dir, "opt", "armath-remote-browser"))
-        notes.append("Removed installed CLI (/usr/local/bin/armath-remote-browser & /opt/armath-remote-browser).")
+        _rm(os.path.join(root_dir, "etc", "bash_completion.d", "armath-remote-browser"))
+        notes.append("Removed installed CLI (/usr/local/bin/armath-remote-browser, /opt/armath-remote-browser & bash completion).")
 
     return {
         "ok": True,

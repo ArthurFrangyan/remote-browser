@@ -4,6 +4,23 @@ All notable changes to **Armath Remote Modern Browser (`armath-remote-browser`)*
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-19
+
+### Added
+- **Best-Practice Terminal UI/UX (`tui.py`, `cli.py`):**
+  - Zero-dependency Python 3.6+ terminal renderer respecting `NO_COLOR`, `TERM=dumb`, `FORCE_COLOR`, `--color`/`--no-color`, non-TTY piping, and automatic UTF-8 vs. `LC_ALL=C` ASCII symbol fallback.
+  - Guided interactive **Terminal Control Panel** when invoked with no arguments on a TTY (auto-detects Ubuntu Host vs. Raspberry Pi Client; falls back to `--help` when non-interactive).
+  - Global flags `-q`/`--quiet`, `-v`/`--verbose`, `-y`/`--yes`, `-V`/`--version`, plus machine-readable `--json` output on `doctor`, `status`, `host seat`, and `client config`.
+  - Actionable **Problem / Why / Fix** error cards on stderr, semantic exit codes (`0`, `1`, `2`, `3`, `130`), and clean `Ctrl+C` (`KeyboardInterrupt` → `130`) & `BrokenPipeError` handling.
+- **New Operational Commands (`client_setup.py`, `host_setup.py`, `cli.py`):**
+  - `client config` — inspect or atomically update `client.conf` (`--profile`, `--audio`, `--seat`, `--host`, `--fallback-ip`, `--windowed`/`--fullscreen`, `--quality`, `--compress`) with a Before→After diff preview and confirmation prompt.
+  - `host seat restart <N>` & `host seat reset-profile <N>` — restart a single virtual seat or cleanly wipe a student seat's Chromium profile between classes (with destructive `[y/N]` prompt unless `--yes`).
+- **Upgraded `remote-chromium` Launcher (`templates.py`):**
+  - Clear `[1/4]..[4/4]` startup progress steps on stderr (with `--quiet`, `--no-color`, and `NO_COLOR` support).
+  - Single-instance per-seat PID lock (`~/.cache/armath-remote-browser/seat-N.pid`, cleaned automatically on exit and uninstall) to prevent accidental double-click duplicate tunnels/audio streams.
+- **Bash Tab Completion (`tui.py`, `install.sh`, `uninstall.py`):**
+  - Added `completion bash` covering both `armath-remote-browser` AND `remote-chromium`; auto-installed to `/etc/bash_completion.d/armath-remote-browser` by `install.sh` and cleanly deleted on `uninstall --remove-cli`.
+
 ## [0.1.2] - 2026-12-18
 
 ### Fixed

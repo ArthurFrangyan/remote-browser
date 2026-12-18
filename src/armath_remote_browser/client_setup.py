@@ -267,3 +267,114 @@ def install_client(
         "launcher_path": launcher_path,
         "notes": notes,
     }
+
+
+def read_client_config(client_user=None, root_dir="/"):
+    # type: (Optional[str], str) -> Tuple[str, Dict[str, str]]
+    """Read ~/.config/armath-remote-browser/client.conf into a dict."""
+    user_name = client_user or os.environ.get("SUDO_USER") or os.environ.get("USER") or "pi"
+    client_home = resolve_user_home(user_name, root_dir=root_dir)
+    conf_path = os.path.join(client_home, ".config", "armath-remote-browser", "client.conf")
+    data = {}  # type: Dict[str, str]
+    if not os.path.isfile(conf_path):
+        return conf_path, data
+    with open(conf_path, "r", encoding="utf-8", errors="replace") as fh:
+        for raw in fh:
+            line = raw.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            v = v.strip()
+            if len(v) >= 2 and v[0] == v[-1] and v[0] in ('"', "'"):
+                v = v[1:-1]
+            data[k.strip()] = v
+    return conf_path, data
+
+
+def update_client_config(
+    host_spec=None,
+    fallback_ip=None,
+    seat=None,
+    profile=None,
+    audio_mode=None,
+    quality=None,
+    compress=None,
+    fullscreen=None,
+    client_user=None,
+    root_dir="/",
+    dry_run=False,
+):
+    # type: (Optional[str], Optional[str], Optional[int], Optional[str], Optional[str], Optional[int], Optional[int], Optional[bool], Optional[str], str, bool) -> Dict[str, object]
+    """Inspect or atomically update ~/.config/armath-remote-browser/client.conf with Before->After diff."""
+    user_name = client_user or os.environ.get("SUDO_USER") or os.environ.get("USER") or "pi"
+    conf_path, current = read_client_config(client_user=user_name, root_dir=root_dir)
+    if not current:
+        return {
+            "ok": False,
+            "error": "Client configuration not found at {}.".format(conf_path),
+            "fix": "armath-remote-browser client install --host armath@armath-pc.local",
+        }
+
+    if seat is not None and (seat < 1 or seat > 8):
+        return {"ok": False, "error": "Seat must be between 1 and 8 (got {}).".format(seat)}
+    if profile is not None and profile not in ("fast", "crisp"):
+        return {"ok": False, "error": "Profile must be 'fast' or 'crisp' (got '{}').".format(profile)}
+    if audio_mode is not None and audio_mode not in ("pcm", "opus", "off"):
+        return {"ok": False, "error": "Audio mode must be 'pcm', 'opus', or 'off' (got '{}').".format(audio_mode)}
+    if quality is not None and (quality < 1 or quality > 9):
+        return {"ok": False, "error": "Quality must be between 1 and 9 (got {}).".format(quality)}
+    if compress is not None and (compress < 0 or compress > 9):
+        return {"ok": False, "error": "Compression must be between 0 and 9 (got {}).".format(compress)}
+
+    updated = dict(current)
+    if host_spec is not None:
+        h_user, h_primary = parse_user_at_host(host_spec)
+        updated["HOST_USER"] = h_user
+        updated["PRIMARY_HOST"] = h_primary
+    if fallback_ip is not None:
+        updated["FALLBACK_IP"] = fallback_ip.strip()
+    if seat is not None:
+        updated["SEAT"] = str(seat)
+    if profile is not None:
+        updated["PROFILE"] = profile
+    if audio_mode is not None:
+        updated["AUDIO_MODE"] = audio_mode
+    if quality is not None:
+        updated["QUALITY_LEVEL"] = str(quality)
+    if compress is not None:
+        updated["COMPRESS_LEVEL"] = str(compress)
+    if fullscreen is not None:
+        updated["FULLSCREEN"] = "1" if fullscreen else "0"
+
+    ordered_keys = [
+        "HOST_USER",
+        "PRIMARY_HOST",
+        "FALLBACK_IP",
+        "SEAT",
+        "PROFILE",
+        "AUDIO_MODE",
+        "QUALITY_LEVEL",
+        "COMPRESS_LEVEL",
+        "FULLSCREEN",
+        "PASSWD_FILE",
+    ]
+    changes = []  # type: List[Tuple[str, str, str]]
+    for k in ordered_keys:
+        old_v = current.get(k, "")
+        new_v = updated.get(k, "")
+        if old_v != new_v:
+            changes.append((k, old_v, new_v))
+
+    if changes and not dry_run:
+        atomic_write(conf_path, render_client_conf(updated), mode=0o644)
+        chown_to_user(conf_path, user_name, root_dir=root_dir)
+
+    return {
+        "ok": True,
+        "config_path": conf_path,
+        "client_user": user_name,
+        "config": updated,
+        "changes": changes,
+        "changed": bool(changes),
+        "dry_run": dry_run,
+    }

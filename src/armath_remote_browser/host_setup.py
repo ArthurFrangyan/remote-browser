@@ -280,14 +280,44 @@ def manage_host_seats(action, seat_num=None, host_user="armath", root_dir="/"):
     live = is_live_linux_root(root_dir)
     host_home = resolve_user_home(host_user, root_dir=root_dir)
     host_conf_path = os.path.join(host_home, ".config", "armath-remote-browser", "host.json")
-    meta = {"host_user": host_user, "seats": [1]}
+    meta = {
+        "host_user": host_user,
+        "browser": "chromium",
+        "app_id": SUPPORTED_BROWSERS["chromium"],
+        "geometry": "1280x720",
+        "seats": [1],
+    }
     if os.path.isfile(host_conf_path):
         with open(host_conf_path, "r", encoding="utf-8") as fh:
-            meta = json.load(fh)
+            loaded = json.load(fh)
+        meta.update(loaded)
     seats = sorted(set(int(s) for s in meta.get("seats", [])))
+    eff_user = str(meta.get("host_user", host_user))
+    app_id = str(meta.get("app_id", SUPPORTED_BROWSERS["chromium"]))
 
     if action == "list":
-        return {"ok": True, "seats": seats, "host_user": meta.get("host_user", host_user)}
+        details = []
+        for s in seats:
+            prof_dir = os.path.join(host_home, ".var", "app", app_id, "config", "chromium-pi-{}".format(s))
+            details.append(
+                {
+                    "seat": s,
+                    "display": ":{}".format(s),
+                    "vnc_port": 5900 + s,
+                    "audio_sink": "armath_pi_{}".format(s),
+                    "profile_dir": prof_dir,
+                    "profile_exists": os.path.isdir(prof_dir),
+                }
+            )
+        return {
+            "ok": True,
+            "action": "list",
+            "seats": seats,
+            "seat_details": details,
+            "host_user": eff_user,
+            "app_id": app_id,
+            "geometry": str(meta.get("geometry", "1280x720")),
+        }
 
     if seat_num is None or seat_num < 1 or seat_num > 8:
         return {"ok": False, "error": "Please specify a valid seat number between 1 and 8."}
@@ -299,11 +329,54 @@ def manage_host_seats(action, seat_num=None, host_user="armath", root_dir="/"):
             seats.sort()
         if live:
             run_cmd(["systemctl", "enable", "--now", unit], timeout=30)
-    elif action == "remove":
+        meta["seats"] = seats
+        atomic_write(host_conf_path, json.dumps(meta, indent=2, sort_keys=True) + "\n", mode=0o644)
+        chown_to_user(host_conf_path, eff_user, root_dir=root_dir)
+        return {"ok": True, "action": action, "seat": seat_num, "seats": seats, "host_user": eff_user}
+
+    if action == "remove":
         if seat_num in seats:
             seats.remove(seat_num)
         if live:
             run_cmd(["systemctl", "disable", "--now", unit], timeout=30)
-    meta["seats"] = seats
-    atomic_write(host_conf_path, json.dumps(meta, indent=2, sort_keys=True) + "\n", mode=0o644)
-    return {"ok": True, "action": action, "seat": seat_num, "seats": seats}
+        meta["seats"] = seats
+        atomic_write(host_conf_path, json.dumps(meta, indent=2, sort_keys=True) + "\n", mode=0o644)
+        chown_to_user(host_conf_path, eff_user, root_dir=root_dir)
+        return {"ok": True, "action": action, "seat": seat_num, "seats": seats, "host_user": eff_user}
+
+    if action == "restart":
+        if live:
+            rc, out, err = run_cmd(["systemctl", "restart", unit], timeout=30)
+            if rc != 0:
+                return {"ok": False, "error": "Failed to restart {}: {}".format(unit, (err or out).strip())}
+        return {
+            "ok": True,
+            "action": "restart",
+            "seat": seat_num,
+            "seats": seats,
+            "host_user": eff_user,
+            "unit": unit,
+        }
+
+    if action == "reset-profile":
+        prof_dir = os.path.join(host_home, ".var", "app", app_id, "config", "chromium-pi-{}".format(seat_num))
+        existed = os.path.isdir(prof_dir)
+        if live:
+            run_cmd(["systemctl", "stop", unit], timeout=20)
+        if existed:
+            shutil.rmtree(prof_dir)
+        os.makedirs(prof_dir, exist_ok=True)
+        chown_to_user(prof_dir, eff_user, root_dir=root_dir)
+        if live and seat_num in seats:
+            run_cmd(["systemctl", "start", unit], timeout=30)
+        return {
+            "ok": True,
+            "action": "reset-profile",
+            "seat": seat_num,
+            "seats": seats,
+            "host_user": eff_user,
+            "profile_dir": prof_dir,
+            "existed": existed,
+        }
+
+    return {"ok": False, "error": "Unsupported seat action '{}'.".format(action)}
