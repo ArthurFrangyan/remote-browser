@@ -61,6 +61,7 @@ remote-chromium --audio off --windowed
 armath-remote-browser doctor
 
 # Cleanly remove without ever touching native Chromium 78 or legacy Chrome 77:
-sudo armath-remote-browser uninstall --mode host
-armath-remote-browser uninstall --mode client
+sudo armath-remote-browser uninstall --mode host --remove-cli
+armath-remote-browser uninstall --mode client --remove-cli
+# (Optional flags: --purge-profiles  --purge-backups  --purge-flatpak; or run ./uninstall.sh)
 ```

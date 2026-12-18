@@ -80,6 +80,9 @@ def build_parser():
     p_un.add_argument("--mode", choices=["auto", "host", "client"], default="auto")
     p_un.add_argument("--user", default=None)
     p_un.add_argument("--purge-flatpak", action="store_true", help="(Host only) Also uninstall Flatpak Chromium.")
+    p_un.add_argument("--purge-profiles", action="store_true", help="(Host only) Also delete isolated chromium-pi-* browser profiles.")
+    p_un.add_argument("--purge-backups", action="store_true", help="Also delete archived baseline backup folders.")
+    p_un.add_argument("--remove-cli", action="store_true", help="Also remove /opt/armath-remote-browser & /usr/local/bin/armath-remote-browser.")
     p_un.add_argument("--root", default="/")
     p_un.add_argument("--dry-run", action="store_true")
 
@@ -161,6 +164,9 @@ def main(argv=None):
             mode=args.mode,
             user=args.user,
             purge_flatpak=args.purge_flatpak,
+            purge_profiles=args.purge_profiles,
+            purge_backups=args.purge_backups,
+            remove_cli=args.remove_cli,
             root_dir=args.root,
             dry_run=args.dry_run,
         )

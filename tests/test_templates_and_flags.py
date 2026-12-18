@@ -71,6 +71,8 @@ class TestTemplatesAndFlags(unittest.TestCase):
         self.assertIn("aplay -q -D default -f cd -t raw --buffer-size=2048", launcher)
         self.assertIn("opusenc", launcher)
         self.assertIn("trap cleanup EXIT INT TERM HUP", launcher)
+        # Ensure child processes are killed BEFORE subshell so no orphan ssh/aplay survive!
+        self.assertLess(launcher.index('pkill -P "$AUDIO_PID"'), launcher.index('kill "$AUDIO_PID"'))
         # mDNS primary + fallback IP + friendly GUI error via zenity
         self.assertIn("FALLBACK_IP", launcher)
         self.assertIn("zenity --error", launcher)

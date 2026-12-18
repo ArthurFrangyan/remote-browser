@@ -4,6 +4,15 @@ All notable changes to **Armath Remote Modern Browser (`armath-remote-browser`)*
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.2] - 2026-12-18
+
+### Fixed
+- **Zero Runtime & Uninstall Leftovers (`templates.py`, `host_setup.py`, `uninstall.py`, `uninstall.sh`):**
+  - Fixed `remote-chromium` exit `cleanup()` order to run `pkill -P "$AUDIO_PID"` *before* `kill "$AUDIO_PID"`, preventing orphan `ssh`/`aplay` children when closing the window.
+  - Host `uninstall` now unloads `armath_pi_*` PulseAudio sinks inside `<host_user>`'s session (`XDG_RUNTIME_DIR`), stops SSH-launched `vncserver :N` + cleans stale `/tmp/.X{N}-lock`, reverses `loginctl disable-linger` if we enabled it, and runs `systemctl daemon-reload` *after* deleting `armath-browser@.service`.
+  - Client `uninstall` stops active `127.0.0.1:1590*` SSH tunnels and handles root-owned `/usr/local/bin/remote-chromium` cleanly even when run as non-root `pi`.
+  - Added `--remove-cli`, `--purge-profiles`, `--purge-backups`, and `uninstall.sh` for complete clean removal while still leaving Chromium 78 & Chrome 77 untouched.
+
 ## [0.1.1] - 2026-12-18
 
 ### Fixed

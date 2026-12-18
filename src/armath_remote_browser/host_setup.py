@@ -128,6 +128,9 @@ def install_host(
     if "google-chrome-stable" in browsers_before:
         notes.append("Preserving existing legacy Google Chrome {} untouched.".format(browsers_before["google-chrome-stable"]))
 
+    linger_marker = os.path.join(root_dir, "var", "lib", "systemd", "linger", host_user)
+    linger_preexisted = os.path.isfile(linger_marker)
+
     # 1. System packages, Flatpak PPA (Ubuntu 18.04), Flathub, and Flatpak Chromium
     if live:
         if dry_run:
@@ -224,13 +227,22 @@ def install_host(
                 except OSError:
                     shutil.copy2(exported_desktop, local_desktop_link)
 
-        # Save host metadata
+        # Save host metadata (preserve original linger_preexisted if re-installing!)
+        if os.path.isfile(host_conf_path):
+            try:
+                with open(host_conf_path, "r", encoding="utf-8") as fh:
+                    prev_meta = json.load(fh)
+                if "linger_preexisted" in prev_meta:
+                    linger_preexisted = bool(prev_meta["linger_preexisted"])
+            except (OSError, ValueError):
+                pass
         host_meta = {
             "host_user": host_user,
             "browser": browser,
             "app_id": app_id,
             "geometry": geometry,
             "seats": list(range(1, seats + 1)),
+            "linger_preexisted": linger_preexisted,
         }
         atomic_write(host_conf_path, json.dumps(host_meta, indent=2, sort_keys=True) + "\n", mode=0o644)
         chown_to_user(host_conf_path, host_user, root_dir=root_dir)

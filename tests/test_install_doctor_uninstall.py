@@ -112,6 +112,34 @@ class TestInstallDoctorUninstall(unittest.TestCase):
             self.assertFalse(os.path.isfile(desk))
             self.assertFalse(os.path.isdir(os.path.join(tmp, "home", "pi", ".config", "armath-remote-browser")))
 
+    def test_full_host_uninstall_with_purge_flags_leaves_zero_leftovers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "opt", "armath-remote-browser"))
+            os.makedirs(os.path.join(tmp, "usr", "local", "bin"))
+            with open(os.path.join(tmp, "usr", "local", "bin", "armath-remote-browser"), "w", encoding="utf-8", newline="\n") as fh:
+                fh.write("#!/bin/sh\n")
+            prof_dir = os.path.join(tmp, "home", "armath", ".var", "app", "org.chromium.Chromium", "config", "chromium-pi-1")
+            os.makedirs(prof_dir)
+            with open(os.path.join(prof_dir, "Preferences"), "w", encoding="utf-8", newline="\n") as fh:
+                fh.write("{}\n")
+
+            self.assertTrue(install_host(host_user="armath", seats=1, browser="chromium", root_dir=tmp)["ok"])
+            un = run_uninstall(
+                mode="host",
+                user="armath",
+                purge_profiles=True,
+                purge_backups=True,
+                remove_cli=True,
+                root_dir=tmp,
+            )
+            self.assertTrue(un["ok"])
+            self.assertFalse(os.path.exists(prof_dir))
+            self.assertFalse(os.path.exists(os.path.join(tmp, "opt", "armath-remote-browser")))
+            self.assertFalse(os.path.exists(os.path.join(tmp, "usr", "local", "bin", "armath-remote-browser")))
+            self.assertFalse(os.path.exists(os.path.join(tmp, "etc", "systemd", "system", "armath-browser@.service")))
+            self.assertFalse(os.path.exists(os.path.join(tmp, "home", "armath", ".vnc", ".armath-baseline")))
+            self.assertFalse(os.path.exists(os.path.join(tmp, "home", "armath", ".config", "armath-remote-browser")))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -293,8 +293,9 @@ AUDIO_PID=""
 
 cleanup() {
   if [ -n "$AUDIO_PID" ]; then
-    kill "$AUDIO_PID" 2>/dev/null || true
+    # Kill child ssh/parec/aplay processes BEFORE killing subshell so they never re-parent to PID 1!
     pkill -P "$AUDIO_PID" 2>/dev/null || true
+    kill "$AUDIO_PID" 2>/dev/null || true
   fi
   if [ -n "$TUNNEL_PID" ]; then
     kill "$TUNNEL_PID" 2>/dev/null || true
