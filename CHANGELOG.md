@@ -1,0 +1,19 @@
+# Changelog
+
+All notable changes to **Armath Remote Modern Browser (`armath-remote-browser`)** are documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
+
+## [0.1.0] - 2026-12-18
+
+### Added
+- **Standalone Zero-Dependency Suite (`apps/armath-remote-browser`):** Pure Python 3.6+ stdlib + POSIX/Bash with pure Unix `LF` line endings and 1-word `./armath-remote-browser` CLI (no `PYTHONPATH`, `venv`, or `pip` required).
+- **Ubuntu 64-bit Host Mode (`host install`, `host seat`):**
+  - Verifies `x86_64`, waits for dpkg locks, tolerates non-fatal EOL repo warnings, installs `ppa:flatpak/stable` (on Ubuntu `< 20.04`), Flathub `org.chromium.Chromium` (optional `com.google.Chrome`), TigerVNC, Openbox, PulseAudio, OpenSSH, and Avahi mDNS (`<hostname>.local`), and allows `22/tcp` when `ufw` is active.
+  - Preserves existing legacy `.deb` Google Chrome `77.0.3865.90` completely untouched and symlinks Flatpak Chromium into `~/.local/share/applications/` for immediate desktop search.
+  - Installs borderless Openbox kiosk rule, clipboard sharing (`vncconfig -nowin`), per-seat isolated `--user-data-dir`, WebGL-safe SwiftShader Chromium flags (`--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader` + `--disable-smooth-scrolling`), `while true` auto-relaunch loop, headless-safe per-seat silent virtual PulseAudio sink (`armath_pi_N`), and templated systemd service `armath-browser@.service` (`-localhost yes`, stale lock cleanup).
+- **Raspberry Pi 32-bit Thin-Client Mode (`client install`):**
+  - Minimal footprint (`tigervnc-viewer` ~585 kB only; leaves native Chromium `78.0.3904.108` untouched).
+  - Automates SSH key setup, `known_hosts` pre-population (mDNS + fallback IP), `ssh-copy-id`, and optional VNC password sync (`chmod 600`).
+  - Installs `/usr/local/bin/remote-chromium` with `armath-pc.local` → fallback IP auto-resolution, stale tunnel cleanup, automatic remote `:N` wake-up, `fast` (`720p`) vs `crisp` (native) profiles, tuned `Tight` L2/Q7 + `chacha20-poly1305` (no double-compression), isolated low-latency SSH audio (`parec` → Pi `aplay`/`pacat` or optional `96 kbps` Opus) with `trap cleanup`, and one-click `.desktop` icon.
+- **Diagnostics & Safe Uninstall (`doctor` / `status`, `uninstall`):** Verifies end-to-end SSH, VNC `:N`, isolated audio sink, and legacy browsers; uninstalls cleanly without touching Chromium 78 or Chrome 77.
