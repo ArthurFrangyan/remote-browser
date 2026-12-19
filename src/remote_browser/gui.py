@@ -1,4 +1,4 @@
-"""Progressive-disclosure trilingual desktop GUI (GTK3 with Tkinter fallback) for armath-remote-browser.
+"""Progressive-disclosure trilingual desktop GUI (GTK3 with Tkinter fallback) for remote-browser.
 
 - Default language is English ('en') with instant 1-click EN / RU / HY switching in the header bar.
 - Auto-detects Ubuntu 64-bit Host PC vs Raspberry Pi Thin Client and adapts controls cleanly.
@@ -25,7 +25,7 @@ from .sysutils import detect_arch, resolve_user_home
 
 
 class RemoteBrowserController(object):
-    """Bridge between the desktop GUI and the scriptable armath-remote-browser CLI engine."""
+    """Bridge between the desktop GUI and the scriptable remote-browser CLI engine."""
 
     def __init__(self, root_dir="/"):
         # type: (str) -> None
@@ -61,18 +61,18 @@ class RemoteBrowserController(object):
             return [sys.executable, "-B", str(BUNDLE_PATH)]
         if BUNDLE_CLI_BYTES:
             if not self._temp_cli or not os.path.isfile(self._temp_cli):
-                fd, tmp = tempfile.mkstemp(prefix="armath-remote-browser-cli-", suffix=".sh")
+                fd, tmp = tempfile.mkstemp(prefix="remote-browser-cli-", suffix=".sh")
                 with os.fdopen(fd, "wb") as fh:
                     fh.write(BUNDLE_CLI_BYTES)
                 os.chmod(tmp, 0o700)
                 self._temp_cli = tmp
                 atexit.register(self._cleanup_temp_cli)
             return [sys.executable, "-B", self._temp_cli]
-        installed = os.path.join(self.root_dir, "usr", "local", "bin", "armath-remote-browser")
+        installed = os.path.join(self.root_dir, "usr", "local", "bin", "remote-browser")
         if os.path.isfile(installed):
             return [sys.executable, "-B", installed]
         here = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
-        src_launcher = os.path.join(here, "armath-remote-browser")
+        src_launcher = os.path.join(here, "remote-browser")
         if os.path.isfile(src_launcher):
             return [sys.executable, "-B", src_launcher]
         return [sys.executable, "-B", os.path.realpath(sys.argv[0])]
@@ -102,7 +102,7 @@ class RemoteBrowserController(object):
         # type: () -> Dict[str, object]
         uname = os.environ.get("SUDO_USER") or os.environ.get("USER") or "pi"
         home = resolve_user_home(uname, root_dir=self.root_dir)
-        cfg_dir = os.path.join(home, ".config", "armath-remote-browser")
+        cfg_dir = os.path.join(home, ".config", "remote-browser")
         host_json = os.path.join(cfg_dir, "host.json")
         _, client_cfg = read_client_config(client_user=uname, root_dir=self.root_dir)
 
@@ -115,7 +115,7 @@ class RemoteBrowserController(object):
             except (OSError, ValueError):
                 host_seats = [1]
 
-        inst = inspect_installed("armath-remote-browser", "armath_remote_browser", root_dir=self.root_dir)
+        inst = inspect_installed("remote-browser", "remote_browser", root_dir=self.root_dir)
         layout = str(inst.get("layout", "none"))
         old_ver = str(inst.get("version", ""))
         needs_install = layout in ("none", "legacy") or (
@@ -177,7 +177,7 @@ class RemoteBrowserController(object):
         try:
             args = ["host", "install", "--seats", str(seats), "--yes"]
             if vnc_password:
-                fd, pw_file = tempfile.mkstemp(prefix="armath-vnc-pw-")
+                fd, pw_file = tempfile.mkstemp(prefix="remote-browser-pw-")
                 with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
                     fh.write(vnc_password + "\n")
                 os.chmod(pw_file, 0o600)
@@ -270,7 +270,7 @@ def _run_gtk(controller, initial_lang):
                 cfg = self.state["client_cfg"]
                 self.lbl_chost = Gtk.Label(xalign=0)
                 self.ent_chost = Gtk.Entry()
-                self.ent_chost.set_text("{}@{}".format(cfg.get("HOST_USER", "armath"), cfg.get("PRIMARY_HOST", "armath-pc.local")))
+                self.ent_chost.set_text("{}@{}".format(cfg.get("HOST_USER", "user"), cfg.get("PRIMARY_HOST", "browser-host.local")))
                 self.lbl_cip = Gtk.Label(xalign=0)
                 self.ent_cip = Gtk.Entry()
                 self.ent_cip.set_text(cfg.get("FALLBACK_IP", ""))
@@ -487,7 +487,7 @@ def _run_gtk(controller, initial_lang):
                 seats = int(self.spin_seats.get_value_as_int())
                 self._run_bg(lambda: controller.run_host_install(seats, pw))
             else:
-                host = self.ent_chost.get_text().strip() or "armath@armath-pc.local"
+                host = self.ent_chost.get_text().strip() or "user@browser-host.local"
                 fb = self.ent_cip.get_text().strip()
                 seat = int(self.spin_cseat.get_value_as_int())
                 prof = "crisp" if self.cmb_cprof.get_active() == 1 else "fast"
@@ -579,7 +579,7 @@ def _run_tk(controller, initial_lang):
     else:
         cfg = state[0]["client_cfg"]
         widgets["lbl_chost"] = ttk.Label(opt_frame)
-        widgets["chost_var"] = tk.StringVar(value="{}@{}".format(cfg.get("HOST_USER", "armath"), cfg.get("PRIMARY_HOST", "armath-pc.local")))
+        widgets["chost_var"] = tk.StringVar(value="{}@{}".format(cfg.get("HOST_USER", "user"), cfg.get("PRIMARY_HOST", "browser-host.local")))
         widgets["ent_chost"] = ttk.Entry(opt_frame, textvariable=widgets["chost_var"], width=32)
         widgets["lbl_cip"] = ttk.Label(opt_frame)
         widgets["cip_var"] = tk.StringVar(value=cfg.get("FALLBACK_IP", ""))
@@ -750,7 +750,7 @@ def _run_tk(controller, initial_lang):
             seats = int(widgets["seats_var"].get() or "1")  # type: ignore
             run_bg(lambda: controller.run_host_install(seats, pw))
         else:
-            host = widgets["chost_var"].get().strip() or "armath@armath-pc.local"  # type: ignore
+            host = widgets["chost_var"].get().strip() or "user@browser-host.local"  # type: ignore
             fb = widgets["cip_var"].get().strip()  # type: ignore
             seat = widgets["cseat_var"].get().strip() or "1"  # type: ignore
             prof = widgets["cprof_var"].get() or "fast"  # type: ignore
@@ -785,5 +785,5 @@ def launch_gui(lang=None, root_dir="/"):
     try:
         return _run_tk(controller, chosen)
     except Exception as exc:
-        sys.stderr.write("ERROR: Could not open desktop GUI ({}). Use CLI mode instead: armath-remote-browser --help\n".format(exc))
+        sys.stderr.write("ERROR: Could not open desktop GUI ({}). Use CLI mode instead: remote-browser --help\n".format(exc))
         return 1

@@ -55,7 +55,7 @@ def run_uninstall(
     live = is_live_linux_root(root_dir)
     uname = user or os.environ.get("SUDO_USER") or os.environ.get("USER") or "pi"
     home = resolve_user_home(uname, root_dir=root_dir)
-    cfg_dir = os.path.join(home, ".config", "armath-remote-browser")
+    cfg_dir = os.path.join(home, ".config", "remote-browser")
     host_json = os.path.join(cfg_dir, "host.json")
 
     resolved = mode
@@ -101,7 +101,7 @@ def run_uninstall(
 
         if live and not dry_run:
             for seat in seats:
-                run_cmd(["systemctl", "disable", "--now", "armath-browser@{}.service".format(seat)], timeout=20)
+                run_cmd(["systemctl", "disable", "--now", "remote-browser@{}.service".format(seat)], timeout=20)
                 # Also kill any SSH-started on-demand vncserver :seat & clean stale X lock files
                 _run_as_host_user(uname, ["vncserver", "-kill", ":{}".format(seat)], timeout=15)
                 rc_pg, _, _ = run_cmd(["pgrep", "-f", "Xtigervnc :{}\\b".format(seat)], timeout=5)
@@ -113,7 +113,7 @@ def run_uninstall(
                             except OSError:
                                 pass
 
-            # Unload per-seat armath_pi_* PulseAudio virtual sinks inside <uname>'s user PulseAudio session!
+            # Unload per-seat remote_browser_seat_* PulseAudio virtual sinks inside <uname>'s user PulseAudio session!
             uid = ""
             try:
                 import pwd
@@ -129,7 +129,7 @@ def run_uninstall(
             rc_m, out_m, _ = run_cmd(pa_prefix + ["pactl", "list", "short", "modules"], timeout=10)
             if rc_m == 0:
                 for ln in out_m.splitlines():
-                    if "sink_name=armath_pi_" in ln:
+                    if "sink_name=remote_browser_seat_" in ln:
                         mod_id = ln.split()[0]
                         run_cmd(pa_prefix + ["pactl", "unload-module", mod_id], timeout=10)
 
@@ -141,7 +141,7 @@ def run_uninstall(
                 run_cmd(["flatpak", "uninstall", "-y", app_id], timeout=180)
                 notes.append("Purged Flatpak {} (--purge-flatpak requested).".format(app_id))
 
-        host_baseline = os.path.join(home, ".vnc", ".armath-baseline")
+        host_baseline = os.path.join(home, ".vnc", ".remote-browser-baseline")
         if has_sealed_baseline(host_baseline):
             b_restored, b_removed, archived = restore_from_baseline(host_baseline, dry_run=dry_run)
             restored.extend(b_restored)
@@ -149,19 +149,19 @@ def run_uninstall(
             if archived:
                 notes.append("Restored original pre-install baseline (archived at {}).".format(archived))
         else:
-            _rm(os.path.join(root_dir, "etc", "systemd", "system", "armath-browser@.service"))
+            _rm(os.path.join(root_dir, "etc", "systemd", "system", "remote-browser@.service"))
             vnc_xstartup = os.path.join(home, ".vnc", "xstartup")
             if os.path.isfile(vnc_xstartup):
                 with open(vnc_xstartup, "r", encoding="utf-8", errors="replace") as fh:
                     txt = fh.read()
-                if "Managed by armath-remote-browser" in txt:
+                if "Managed by remote-browser" in txt:
                     _rm(vnc_xstartup)
 
-        # Reload systemd & clear any failed unit state AFTER removing /etc/systemd/system/armath-browser@.service
+        # Reload systemd & clear any failed unit state AFTER removing /etc/systemd/system/remote-browser@.service
         if live and not dry_run:
             run_cmd(["systemctl", "daemon-reload"], timeout=20)
             for seat in seats:
-                run_cmd(["systemctl", "reset-failed", "armath-browser@{}.service".format(seat)], timeout=10)
+                run_cmd(["systemctl", "reset-failed", "remote-browser@{}.service".format(seat)], timeout=10)
             run_cmd(["systemctl", "reset-failed"], timeout=10)
             local_apps_dir = os.path.join(home, ".local", "share", "applications")
             if os.path.isdir(local_apps_dir) and shutil.which("update-desktop-database"):
@@ -176,7 +176,7 @@ def run_uninstall(
             notes.append("Kept per-seat browser profiles under ~/.var/app/{}/config/chromium-pi-* (pass --purge-profiles to delete).".format(app_id))
 
         if purge_backups:
-            for bdir in sorted(glob.glob(os.path.join(home, ".vnc", ".armath-baseline*"))):
+            for bdir in sorted(glob.glob(os.path.join(home, ".vnc", ".remote-browser-baseline*"))):
                 _rm(bdir)
             notes.append("Purged archived host baseline backups (--purge-backups requested).")
 
@@ -186,9 +186,9 @@ def run_uninstall(
         if live and not dry_run:
             # Stop any active SSH VNC tunnels or audio pipes before uninstalling
             run_cmd(["pkill", "-f", "127\\.0\\.0\\.1:1590[0-9]:127\\.0\\.0\\.1:590[0-9]"], timeout=5)
-            run_cmd(["pkill", "-f", "parec -d armath_pi_"], timeout=5)
+            run_cmd(["pkill", "-f", "parec -d remote_browser_seat_"], timeout=5)
 
-        client_baseline = os.path.join(home, ".local", "share", "armath-remote-browser-backups", "baseline")
+        client_baseline = os.path.join(home, ".local", "share", "remote-browser-backups", "baseline")
         if has_sealed_baseline(client_baseline):
             try:
                 b_restored, b_removed, archived = restore_from_baseline(client_baseline, dry_run=dry_run)
@@ -205,15 +205,15 @@ def run_uninstall(
         else:
             _rm(os.path.join(root_dir, "usr", "local", "bin", "remote-chromium"))
             _rm(os.path.join(home, ".local", "bin", "remote-chromium"))
-            _rm(os.path.join(home, ".local", "share", "applications", "armath-remote-chromium.desktop"))
+            _rm(os.path.join(home, ".local", "share", "applications", "remote-chromium.desktop"))
             _rm(os.path.join(home, "Desktop", "Modern-Chromium-Remote.desktop"))
 
         if purge_backups:
-            _rm(os.path.join(home, ".local", "share", "armath-remote-browser-backups"))
+            _rm(os.path.join(home, ".local", "share", "remote-browser-backups"))
             notes.append("Purged archived client baseline backups (--purge-backups requested).")
 
         _rm(cfg_dir)
-        _rm(os.path.join(home, ".cache", "armath-remote-browser"))
+        _rm(os.path.join(home, ".cache", "remote-browser"))
         if live and not dry_run:
             local_apps_dir = os.path.join(home, ".local", "share", "applications")
             if os.path.isdir(local_apps_dir) and shutil.which("update-desktop-database"):
@@ -221,10 +221,10 @@ def run_uninstall(
         notes.append("Native Raspberry Pi Chromium 78 and SSH keys (~/.ssh) were NEVER modified or removed.")
 
     if remove_cli:
-        _rm(os.path.join(root_dir, "usr", "local", "bin", "armath-remote-browser"))
-        _rm(os.path.join(root_dir, "usr", "local", "share", "applications", "armath-remote-browser.desktop"))
-        _rm(os.path.join(root_dir, "opt", "armath-remote-browser"))
-        _rm(os.path.join(root_dir, "etc", "bash_completion.d", "armath-remote-browser"))
+        _rm(os.path.join(root_dir, "usr", "local", "bin", "remote-browser"))
+        _rm(os.path.join(root_dir, "usr", "local", "share", "applications", "remote-browser.desktop"))
+        _rm(os.path.join(root_dir, "opt", "remote-browser"))
+        _rm(os.path.join(root_dir, "etc", "bash_completion.d", "remote-browser"))
         if live and not dry_run and shutil.which("update-desktop-database"):
             sys_apps = os.path.join(root_dir, "usr", "local", "share", "applications")
             if os.path.isdir(sys_apps):

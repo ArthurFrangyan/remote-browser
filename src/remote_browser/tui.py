@@ -257,8 +257,8 @@ class Console(object):
 
 def bash_completion_script():
     # type: () -> str
-    return """# Bash completion for armath-remote-browser and remote-chromium
-_armath_remote_browser_completions() {
+    return """# Bash completion for remote-browser and remote-chromium
+_remote_browser_completions() {
     local cur prev
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
@@ -312,7 +312,7 @@ _armath_remote_browser_completions() {
             ;;
     esac
 }
-complete -F _armath_remote_browser_completions armath-remote-browser
+complete -F _remote_browser_completions remote-browser
 
 _remote_chromium_completions() {
     local cur prev

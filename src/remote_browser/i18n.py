@@ -1,4 +1,4 @@
-"""Trilingual (English default, Russian, Armenian) UI strings & desktop metadata for armath-remote-browser.
+"""Trilingual (English default, Russian, Armenian) UI strings & desktop metadata for remote-browser.
 
 Used strictly by the desktop GUI and .desktop files; shell CLI output remains English-only.
 Python 3.6+ stdlib only.
@@ -18,7 +18,7 @@ LANG_BUTTON_LABELS = {
 
 STRINGS = {
     "en": {
-        "app_title": "Armath Remote Browser",
+        "app_title": "Remote Browser",
         "app_subtitle": "Modern Chromium streamed from an Ubuntu 64-bit PC to Raspberry Pis (smooth WebGL + isolated audio)",
         "status_heading": "Status & Role",
         "lbl_role": "This Machine",
@@ -63,13 +63,13 @@ STRINGS = {
         "err_short_passwd": "VNC password must be at least 6 characters (or leave blank if already set).",
         "confirm_host_title": "Set Up Ubuntu Browser Host?",
         "confirm_host_msg": "Install Flatpak Chromium, TigerVNC, Openbox, and isolated virtual audio seats on this PC?\nYour existing legacy Chrome and physical desktop stay untouched.",
-        "confirm_uninstall_title": "Uninstall Armath Remote Browser?",
-        "confirm_uninstall_msg": "Restore your original baseline and remove Armath Remote Browser?\nNative Chromium 78 and legacy Chrome 77 are never touched.",
+        "confirm_uninstall_title": "Uninstall Remote Browser?",
+        "confirm_uninstall_msg": "Restore your original baseline and remove Remote Browser?\nNative Chromium 78 and legacy Chrome 77 are never touched.",
         "btn_yes": "Continue",
         "btn_cancel": "Cancel",
     },
     "ru": {
-        "app_title": "Armath Remote Browser",
+        "app_title": "Remote Browser",
         "app_subtitle": "Современный Chromium с ПК Ubuntu 64-bit на Raspberry Pi (плавный WebGL + изолированный звук)",
         "status_heading": "Состояние и роль",
         "lbl_role": "Этот компьютер",
@@ -114,13 +114,13 @@ STRINGS = {
         "err_short_passwd": "Пароль VNC должен быть не короче 6 символов (или оставьте пустым, если уже задан).",
         "confirm_host_title": "Настроить хост-ПК Ubuntu?",
         "confirm_host_msg": "Установить Flatpak Chromium, TigerVNC, Openbox и изолированные аудио-места на этом ПК?\nСуществующий Chrome и локальный рабочий стол не затрагиваются.",
-        "confirm_uninstall_title": "Удалить Armath Remote Browser?",
-        "confirm_uninstall_msg": "Восстановить исходную копию и удалить Armath Remote Browser?\nВстроенные Chromium 78 и Chrome 77 не затрагиваются.",
+        "confirm_uninstall_title": "Удалить Remote Browser?",
+        "confirm_uninstall_msg": "Восстановить исходную копию и удалить Remote Browser?\nВстроенные Chromium 78 и Chrome 77 не затрагиваются.",
         "btn_yes": "Продолжить",
         "btn_cancel": "Отмена",
     },
     "hy": {
-        "app_title": "Armath Remote Browser",
+        "app_title": "Remote Browser",
         "app_subtitle": "Ժամանակակից Chromium՝ 64-բիթ Ubuntu համակարգչից դեպի Raspberry Pi (WebGL + առանձին ձայն)",
         "status_heading": "Վիճակ և դեր",
         "lbl_role": "Այս համակարգիչը",
@@ -165,8 +165,8 @@ STRINGS = {
         "err_short_passwd": "VNC գաղտնաբառը պետք է լինի առնվազն 6 նիշ (կամ թողեք դատարկ, եթե արդեն դրված է)։",
         "confirm_host_title": "Կարգավորե՞լ Ubuntu սերվերը",
         "confirm_host_msg": "Տեղադրել Flatpak Chromium, TigerVNC, Openbox և առանձին վիրտուալ ձայնային տեղեր այս համակարգչի վրա՞։\nՁեր հին Chrome-ը և էկրանը չեն խանգարվի։",
-        "confirm_uninstall_title": "Հեռացնե՞լ Armath Remote Browser-ը",
-        "confirm_uninstall_msg": "Վերականգնել սկզբնական վիճակը և հեռացնել Armath Remote Browser-ը՞։\nChromium 78-ը և Chrome 77-ը չեն վնասվի։",
+        "confirm_uninstall_title": "Հեռացնե՞լ Remote Browser-ը",
+        "confirm_uninstall_msg": "Վերականգնել սկզբնական վիճակը և հեռացնել Remote Browser-ը՞։\nChromium 78-ը և Chrome 77-ը չեն վնասվի։",
         "btn_yes": "Շարունակել",
         "btn_cancel": "Չեղարկել",
     },
@@ -190,7 +190,7 @@ def tr(lang, key, **kwargs):
 def lang_pref_path(home_dir=None):
     # type: (object) -> str
     base = str(home_dir) if home_dir else os.path.expanduser("~")
-    return os.path.join(base, ".config", "armath-remote-browser", "ui-lang")
+    return os.path.join(base, ".config", "remote-browser", "ui-lang")
 
 
 def load_saved_lang(home_dir=None):
@@ -219,16 +219,16 @@ def save_lang(lang, home_dir=None):
     return code
 
 
-def render_menu_desktop_entry(version, exec_cmd="/usr/local/bin/armath-remote-browser gui"):
+def render_menu_desktop_entry(version, exec_cmd="/usr/local/bin/remote-browser gui"):
     # type: (str, str) -> str
     """Standard FreeDesktop Applications Menu .desktop entry with English (default), Russian, and Armenian."""
     return (
         "[Desktop Entry]\n"
         "Type=Application\n"
         "Version=1.0\n"
-        "Name=Armath Remote Browser Setup\n"
-        "Name[ru]=Armath Remote Browser — Настройка\n"
-        "Name[hy]=Armath Remote Browser — Կարգավորում\n"
+        "Name=Remote Browser Setup\n"
+        "Name[ru]=Remote Browser — Настройка\n"
+        "Name[hy]=Remote Browser — Կարգավորում\n"
         "GenericName=Remote Modern Browser Manager\n"
         "GenericName[ru]=Менеджер удалённого современного браузера\n"
         "GenericName[hy]=Հեռակա ժամանակակից բրաուզերի կառավարիչ\n"

@@ -2,4 +2,4 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-exec "$SCRIPT_DIR/armath-remote-browser" uninstall --remove-cli "$@"
+exec "$SCRIPT_DIR/remote-browser" uninstall --remove-cli "$@"

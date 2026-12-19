@@ -29,8 +29,8 @@ def parse_user_at_host(spec):
     clean = spec.strip()
     if "@" in clean:
         user, host = clean.split("@", 1)
-        return user.strip() or "armath", host.strip()
-    return "armath", clean
+        return user.strip() or "user", host.strip()
+    return "user", clean
 
 
 def _ensure_ssh_key_and_trust(client_home, host_user, primary_host, fallback_ip, sync_vnc_passwd, dry_run, non_interactive=False):
@@ -106,7 +106,7 @@ def _ensure_ssh_key_and_trust(client_home, host_user, primary_host, fallback_ip,
             notes.append("Non-interactive mode: skipped password prompt for ssh-copy-id (run `ssh-copy-id {}@{}` once if key auth is not yet enabled).".format(host_user, target_for_copy))
 
     if sync_vnc_passwd and active_host:
-        dest_passwd = os.path.join(client_home, ".config", "armath-remote-browser", "passwd")
+        dest_passwd = os.path.join(client_home, ".config", "remote-browser", "passwd")
         os.makedirs(os.path.dirname(dest_passwd), exist_ok=True)
         rc_scp, _, _ = run_cmd(
             ["scp", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "{}@{}:~/.vnc/passwd".format(host_user, active_host), dest_passwd],
@@ -122,7 +122,7 @@ def _ensure_ssh_key_and_trust(client_home, host_user, primary_host, fallback_ip,
 
 
 def install_client(
-    host_spec="armath@armath-pc.local",
+    host_spec="user@browser-host.local",
     fallback_ip="",
     seat=1,
     profile="fast",
@@ -180,15 +180,15 @@ def install_client(
             notes.append("Minimal viewer already installed (xtigervncviewer present — 0 kB added).")
 
     # 2. Write client.conf, /usr/local/bin/remote-chromium launcher, and .desktop shortcuts
-    cfg_dir = os.path.join(client_home, ".config", "armath-remote-browser")
+    cfg_dir = os.path.join(client_home, ".config", "remote-browser")
     conf_path = os.path.join(cfg_dir, "client.conf")
     passwd_path = os.path.join(cfg_dir, "passwd")
     launcher_path = os.path.join(root_dir, "usr", "local", "bin", "remote-chromium")
     local_bin_launcher = os.path.join(client_home, ".local", "bin", "remote-chromium")
-    app_desktop_path = os.path.join(client_home, ".local", "share", "applications", "armath-remote-chromium.desktop")
+    app_desktop_path = os.path.join(client_home, ".local", "share", "applications", "remote-chromium.desktop")
     desktop_dir = os.path.join(client_home, "Desktop")
     desktop_icon_path = os.path.join(desktop_dir, "Modern-Chromium-Remote.desktop")
-    baseline_dir = os.path.join(client_home, ".local", "share", "armath-remote-browser-backups", "baseline")
+    baseline_dir = os.path.join(client_home, ".local", "share", "remote-browser-backups", "baseline")
 
     conf_data = {
         "HOST_USER": host_user,
@@ -200,7 +200,7 @@ def install_client(
         "QUALITY_LEVEL": str(quality),
         "COMPRESS_LEVEL": str(compress),
         "FULLSCREEN": "1" if fullscreen else "0",
-        "PASSWD_FILE": "$HOME/.config/armath-remote-browser/passwd",
+        "PASSWD_FILE": "$HOME/.config/remote-browser/passwd",
     }
 
     if dry_run:
@@ -279,10 +279,10 @@ def install_client(
 
 def read_client_config(client_user=None, root_dir="/"):
     # type: (Optional[str], str) -> Tuple[str, Dict[str, str]]
-    """Read ~/.config/armath-remote-browser/client.conf into a dict."""
+    """Read ~/.config/remote-browser/client.conf into a dict."""
     user_name = client_user or os.environ.get("SUDO_USER") or os.environ.get("USER") or "pi"
     client_home = resolve_user_home(user_name, root_dir=root_dir)
-    conf_path = os.path.join(client_home, ".config", "armath-remote-browser", "client.conf")
+    conf_path = os.path.join(client_home, ".config", "remote-browser", "client.conf")
     data = {}  # type: Dict[str, str]
     if not os.path.isfile(conf_path):
         return conf_path, data
@@ -313,14 +313,14 @@ def update_client_config(
     dry_run=False,
 ):
     # type: (Optional[str], Optional[str], Optional[int], Optional[str], Optional[str], Optional[int], Optional[int], Optional[bool], Optional[str], str, bool) -> Dict[str, object]
-    """Inspect or atomically update ~/.config/armath-remote-browser/client.conf with Before->After diff."""
+    """Inspect or atomically update ~/.config/remote-browser/client.conf with Before->After diff."""
     user_name = client_user or os.environ.get("SUDO_USER") or os.environ.get("USER") or "pi"
     conf_path, current = read_client_config(client_user=user_name, root_dir=root_dir)
     if not current:
         return {
             "ok": False,
             "error": "Client configuration not found at {}.".format(conf_path),
-            "fix": "armath-remote-browser client install --host armath@armath-pc.local",
+            "fix": "remote-browser client install --host user@browser-host.local",
         }
 
     if seat is not None and (seat < 1 or seat > 8):

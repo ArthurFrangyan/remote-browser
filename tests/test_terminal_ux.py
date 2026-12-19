@@ -12,11 +12,11 @@ SRC_DIR = os.path.join(REPO_ROOT, "src")
 if SRC_DIR not in sys.path:
     sys.path.insert(0, SRC_DIR)
 
-from armath_remote_browser.cli import _installed_cli_status, _run_menu_subcommand, main
-from armath_remote_browser.client_setup import install_client
-from armath_remote_browser.host_setup import install_host
-from armath_remote_browser.templates import render_remote_chromium_launcher
-from armath_remote_browser.tui import EXIT_INTERRUPTED, EXIT_OK, Console
+from remote_browser.cli import _installed_cli_status, _run_menu_subcommand, main
+from remote_browser.client_setup import install_client
+from remote_browser.host_setup import install_host
+from remote_browser.templates import render_remote_chromium_launcher
+from remote_browser.tui import EXIT_INTERRUPTED, EXIT_OK, Console
 
 
 class _AsciiStream(io.StringIO):
@@ -35,7 +35,7 @@ class TestTerminalUX(unittest.TestCase):
             con = Console(color_mode="auto", stdout=buf, stderr=buf)
             self.assertFalse(con.use_color)
             self.assertFalse(con.use_utf8)
-            con.banner("Armath Remote Browser", "ASCII check")
+            con.banner("Remote Browser", "ASCII check")
             con.write_out(con.badge("OK", "READY"))
             out = buf.getvalue()
             self.assertNotIn("\x1b[", out)
@@ -49,10 +49,10 @@ class TestTerminalUX(unittest.TestCase):
 
     def test_doctor_and_host_seat_list_json_output_is_valid(self):
         with tempfile.TemporaryDirectory() as tmp:
-            self.assertTrue(install_host(host_user="armath", seats=2, root_dir=tmp)["ok"])
+            self.assertTrue(install_host(host_user="user", seats=2, root_dir=tmp)["ok"])
 
             out_doc = io.StringIO()
-            rc_doc = main(["--no-color", "doctor", "--mode", "host", "--user", "armath", "--root", tmp, "--json"], stdout=out_doc, stderr=io.StringIO())
+            rc_doc = main(["--no-color", "doctor", "--mode", "host", "--user", "user", "--root", tmp, "--json"], stdout=out_doc, stderr=io.StringIO())
             self.assertEqual(rc_doc, EXIT_OK)
             data_doc = json.loads(out_doc.getvalue())
             self.assertTrue(data_doc["ok"])
@@ -60,19 +60,19 @@ class TestTerminalUX(unittest.TestCase):
             self.assertIsInstance(data_doc["checks"], list)
 
             out_seat = io.StringIO()
-            rc_seat = main(["host", "seat", "list", "--user", "armath", "--root", tmp, "--json"], stdout=out_seat, stderr=io.StringIO())
+            rc_seat = main(["host", "seat", "list", "--user", "user", "--root", tmp, "--json"], stdout=out_seat, stderr=io.StringIO())
             self.assertEqual(rc_seat, EXIT_OK)
             data_seat = json.loads(out_seat.getvalue())
             self.assertEqual(data_seat["seats"], [1, 2])
             self.assertEqual(len(data_seat["seat_details"]), 2)
-            self.assertEqual(data_seat["seat_details"][1]["audio_sink"], "armath_pi_2")
+            self.assertEqual(data_seat["seat_details"][1]["audio_sink"], "remote_browser_seat_2")
 
     def test_client_config_diff_cancel_and_apply_json(self):
         with tempfile.TemporaryDirectory() as tmp:
             os.makedirs(os.path.join(tmp, "home", "pi", "Desktop"))
             self.assertTrue(
                 install_client(
-                    host_spec="armath@armath-pc.local",
+                    host_spec="user@browser-host.local",
                     seat=1,
                     profile="fast",
                     audio_mode="pcm",
@@ -111,9 +111,9 @@ class TestTerminalUX(unittest.TestCase):
 
     def test_host_seat_reset_profile_confirms_and_resets_only_target_seat(self):
         with tempfile.TemporaryDirectory() as tmp:
-            self.assertTrue(install_host(host_user="armath", seats=2, root_dir=tmp)["ok"])
-            p1 = os.path.join(tmp, "home", "armath", ".var", "app", "org.chromium.Chromium", "config", "chromium-pi-1")
-            p2 = os.path.join(tmp, "home", "armath", ".var", "app", "org.chromium.Chromium", "config", "chromium-pi-2")
+            self.assertTrue(install_host(host_user="user", seats=2, root_dir=tmp)["ok"])
+            p1 = os.path.join(tmp, "home", "user", ".var", "app", "org.chromium.Chromium", "config", "chromium-pi-1")
+            p2 = os.path.join(tmp, "home", "user", ".var", "app", "org.chromium.Chromium", "config", "chromium-pi-2")
             os.makedirs(p1)
             os.makedirs(p2)
             with open(os.path.join(p1, "History"), "w", encoding="utf-8", newline="\n") as fh:
@@ -123,7 +123,7 @@ class TestTerminalUX(unittest.TestCase):
 
             # Pressing Enter defaults to No (destructive safety!) -> History survives!
             rc_no = main(
-                ["host", "seat", "reset-profile", "1", "--user", "armath", "--root", tmp, "--no-color"],
+                ["host", "seat", "reset-profile", "1", "--user", "user", "--root", tmp, "--no-color"],
                 stdout=io.StringIO(),
                 stderr=io.StringIO(),
                 input_fn=lambda _: "",
@@ -133,7 +133,7 @@ class TestTerminalUX(unittest.TestCase):
 
             # With --yes -> seat 1 reset, seat 2 untouched!
             rc_yes = main(
-                ["host", "seat", "reset-profile", "1", "--yes", "--user", "armath", "--root", tmp, "--no-color"],
+                ["host", "seat", "reset-profile", "1", "--yes", "--user", "user", "--root", tmp, "--no-color"],
                 stdout=io.StringIO(),
                 stderr=io.StringIO(),
             )
@@ -143,12 +143,12 @@ class TestTerminalUX(unittest.TestCase):
             self.assertTrue(os.path.isfile(os.path.join(p2, "History")))
 
     def test_completion_bash_uninstall_cleanup_launcher_pid_lock_and_ctrl_c_130(self):
-        # Bash completion covers both armath-remote-browser and remote-chromium
+        # Bash completion covers both remote-browser and remote-chromium
         out_comp = io.StringIO()
         rc_comp = main(["completion", "bash"], stdout=out_comp, stderr=io.StringIO())
         self.assertEqual(rc_comp, EXIT_OK)
         script = out_comp.getvalue()
-        self.assertIn("complete -F _armath_remote_browser_completions armath-remote-browser", script)
+        self.assertIn("complete -F _remote_browser_completions remote-browser", script)
         self.assertIn("complete -F _remote_chromium_completions remote-chromium", script)
         self.assertNotIn("\x1b[", script)
 
@@ -160,10 +160,10 @@ class TestTerminalUX(unittest.TestCase):
         self.assertIn("--quiet", launcher)
         self.assertIn('rm -f "$LOCK_FILE"', launcher)
 
-        # Uninstall --remove-cli deletes /etc/bash_completion.d/armath-remote-browser and ~/.cache/armath-remote-browser
+        # Uninstall --remove-cli deletes /etc/bash_completion.d/remote-browser and ~/.cache/remote-browser
         with tempfile.TemporaryDirectory() as tmp:
-            comp_file = os.path.join(tmp, "etc", "bash_completion.d", "armath-remote-browser")
-            cache_dir = os.path.join(tmp, "home", "pi", ".cache", "armath-remote-browser")
+            comp_file = os.path.join(tmp, "etc", "bash_completion.d", "remote-browser")
+            cache_dir = os.path.join(tmp, "home", "pi", ".cache", "remote-browser")
             os.makedirs(os.path.dirname(comp_file))
             os.makedirs(cache_dir)
             with open(comp_file, "w", encoding="utf-8", newline="\n") as fh:
@@ -191,7 +191,7 @@ class TestTerminalUX(unittest.TestCase):
 
     def test_looping_menu_smart_default_and_auto_sudo_elevation(self):
         with tempfile.TemporaryDirectory() as tmp:
-            self.assertTrue(install_host(host_user="armath", seats=1, root_dir=tmp)["ok"])
+            self.assertTrue(install_host(host_user="user", seats=1, root_dir=tmp)["ok"])
 
             st0, lbl0, rec0 = _installed_cli_status(tmp)
             self.assertEqual(st0, "Not installed")
@@ -217,7 +217,7 @@ class TestTerminalUX(unittest.TestCase):
             sudo_calls = []
             con = Console(color_mode="never", stdout=io.StringIO(), stderr=io.StringIO())
             rc_ro = _run_menu_subcommand(
-                ["doctor", "--mode", "host", "--user", "armath", "--root", tmp, "--no-color"],
+                ["doctor", "--mode", "host", "--user", "user", "--root", tmp, "--no-color"],
                 needs_root=False,
                 root_dir=tmp,
                 con=con,
@@ -234,12 +234,12 @@ class TestTerminalUX(unittest.TestCase):
                 con=con,
                 sudo_runner=lambda cmd: sudo_calls.append(cmd) or 0,
                 force_non_root=True,
-                bundle_path="/tmp/armath-remote-browser.sh",
+                bundle_path="/tmp/remote-browser.sh",
             )
             self.assertEqual(rc_priv, EXIT_OK)
             self.assertEqual(len(sudo_calls), 1)
             self.assertEqual(sudo_calls[0][0], "sudo")
-            self.assertIn("/tmp/armath-remote-browser.sh", sudo_calls[0])
+            self.assertIn("/tmp/remote-browser.sh", sudo_calls[0])
             self.assertIn("install", sudo_calls[0])
 
 

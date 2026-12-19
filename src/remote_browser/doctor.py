@@ -44,7 +44,7 @@ def run_doctor(mode="auto", user=None, root_dir="/"):
     live = is_live_linux_root(root_dir)
     uname = user or os.environ.get("SUDO_USER") or os.environ.get("USER") or "pi"
     home = resolve_user_home(uname, root_dir=root_dir)
-    cfg_dir = os.path.join(home, ".config", "armath-remote-browser")
+    cfg_dir = os.path.join(home, ".config", "remote-browser")
     host_json = os.path.join(cfg_dir, "host.json")
     client_conf = os.path.join(cfg_dir, "client.conf")
 
@@ -67,7 +67,7 @@ def run_doctor(mode="auto", user=None, root_dir="/"):
         _add(checks, "INFO", "Legacy Browsers", "None detected via dpkg on this host")
 
     if resolved_mode == "host":
-        unit_file = os.path.join(root_dir, "etc", "systemd", "system", "armath-browser@.service")
+        unit_file = os.path.join(root_dir, "etc", "systemd", "system", "remote-browser@.service")
         xstartup = os.path.join(cfg_dir, "xstartup-seat.sh")
         _add(checks, "OK" if os.path.isfile(unit_file) else "FAIL", "Systemd Unit", unit_file)
         _add(checks, "OK" if os.path.isfile(xstartup) else "FAIL", "Seat Startup", xstartup)
@@ -90,8 +90,8 @@ def run_doctor(mode="auto", user=None, root_dir="/"):
             rc_vnc, out_vnc, _ = run_cmd(["vncserver", "-list"], timeout=10)
             _add(checks, "OK" if (rc_vnc == 0 and ":1" in out_vnc) else "WARN", "vncserver -list", out_vnc.strip() or "no active display")
             rc_pa, out_pa, _ = run_cmd(["pactl", "list", "short", "sinks"], timeout=10)
-            has_sink = rc_pa == 0 and "armath_pi_" in out_pa
-            _add(checks, "OK" if has_sink else "WARN", "Virtual Audio Sink", "armath_pi_* active (isolated from PC speakers)" if has_sink else "Not loaded yet (starts with seat)")
+            has_sink = rc_pa == 0 and "remote_browser_seat_" in out_pa
+            _add(checks, "OK" if has_sink else "WARN", "Virtual Audio Sink", "remote_browser_seat_* active (isolated from PC speakers)" if has_sink else "Not loaded yet (starts with seat)")
 
             logs = sorted(glob.glob(os.path.join(home, ".vnc", "*.log")))
             if logs:
@@ -104,7 +104,7 @@ def run_doctor(mode="auto", user=None, root_dir="/"):
         conf = _read_shell_conf(client_conf)
         if conf:
             _add(checks, "OK", "Client Config", "host={}@{} (fallback={}), seat=:{}, profile={}, audio={}".format(
-                conf.get("HOST_USER", "armath"),
+                conf.get("HOST_USER", "user"),
                 conf.get("PRIMARY_HOST", "?"),
                 conf.get("FALLBACK_IP", "none") or "none",
                 conf.get("SEAT", "1"),
@@ -118,7 +118,7 @@ def run_doctor(mode="auto", user=None, root_dir="/"):
             for bin_name in ("xtigervncviewer", "ssh", "aplay"):
                 found = shutil.which(bin_name)
                 _add(checks, "OK" if found else "FAIL", "Binary " + bin_name, str(found or "NOT FOUND"))
-            host_user = conf.get("HOST_USER", "armath")
+            host_user = conf.get("HOST_USER", "user")
             primary = conf.get("PRIMARY_HOST", "")
             fallback = conf.get("FALLBACK_IP", "")
             seat = conf.get("SEAT", "1")
@@ -150,8 +150,8 @@ def run_doctor(mode="auto", user=None, root_dir="/"):
                     _add(checks, "OK", "Passwordless SSH", "Key auth verified on {}".format(target))
                     has_disp = bool(re.search(r"(?m)^:" + re.escape(seat) + r"\b", out_ssh))
                     _add(checks, "OK" if has_disp else "WARN", "Remote Display :" + seat, "running" if has_disp else "stopped (launcher will auto-start on click)")
-                    has_sink = ("armath_pi_" + seat) in out_ssh
-                    _add(checks, "OK" if has_sink else "WARN", "Remote Audio Sink", "armath_pi_{} ready".format(seat) if has_sink else "will initialize when display starts")
+                    has_sink = ("remote_browser_seat_" + seat) in out_ssh
+                    _add(checks, "OK" if has_sink else "WARN", "Remote Audio Sink", "remote_browser_seat_{} ready".format(seat) if has_sink else "will initialize when display starts")
                 else:
                     _add(checks, "FAIL", "Passwordless SSH", "BatchMode SSH failed ({}). Run `ssh-copy-id {}`.".format(err_ssh.strip(), target))
 

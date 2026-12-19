@@ -1,4 +1,4 @@
-"""Armath Remote Modern Browser Suite — Smooth WebGL Visuals & Isolated Audio for Raspberry Pi."""
+"""Remote Modern Browser Suite — Smooth WebGL Visuals & Isolated Audio for Raspberry Pi."""
 
 import os
 

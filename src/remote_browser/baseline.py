@@ -1,4 +1,4 @@
-"""Capture-once immutable baseline backup & non-destructive restore for armath-remote-browser (Python 3.6+)."""
+"""Capture-once immutable baseline backup & non-destructive restore for remote-browser (Python 3.6+)."""
 
 import datetime
 import hashlib
@@ -89,7 +89,7 @@ def capture_once_baseline(baseline_dir, tracked_paths, owner_fn=None):
         "records": records,
     }
     mpath = os.path.join(baseline_dir, "manifest.json")
-    tmp = mpath + ".armath-tmp"
+    tmp = mpath + ".remote-browser-tmp"
     with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
         json.dump(manifest, fh, indent=2, sort_keys=True)
         fh.write("\n")
@@ -135,7 +135,7 @@ def restore_from_baseline(baseline_dir, dry_run=False):
                 os.symlink(str(rec["symlink_target"]), target)
             elif rec.get("backup_file"):
                 src = os.path.join(files_dir, str(rec["backup_file"]))
-                tmp_t = target + ".armath-restore-tmp"
+                tmp_t = target + ".remote-browser-restore-tmp"
                 shutil.copy2(src, tmp_t)
                 if os.name == "posix":
                     try:

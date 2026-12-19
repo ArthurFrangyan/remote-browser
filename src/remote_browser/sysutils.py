@@ -42,7 +42,7 @@ def run_cmd(cmd, timeout=180, input_text=None, env=None):
 def atomic_write(path, content, mode=None):
     # type: (str, str, Optional[int]) -> None
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp_path = path + ".armath-tmp"
+    tmp_path = path + ".remote-browser-tmp"
     with open(tmp_path, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(content.replace("\r\n", "\n"))
     if mode is not None and os.name == "posix":

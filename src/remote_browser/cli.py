@@ -1,4 +1,4 @@
-"""Best-practice POSIX/TUI CLI for armath-remote-browser (Python 3.6+ stdlib, zero PYTHONPATH)."""
+"""Best-practice POSIX/TUI CLI for remote-browser (Python 3.6+ stdlib, zero PYTHONPATH)."""
 
 import argparse
 import difflib
@@ -56,13 +56,13 @@ def _make_console(args, stdout=None, stderr=None, stdin=None):
 
 def _cmd_host_install(args, con, input_fn=None):
     # type: (argparse.Namespace, Console, Optional[Callable[[str], str]]) -> int
-    sudo_err = _require_sudo_for_live(args.root, args.dry_run, "armath-remote-browser host install")
+    sudo_err = _require_sudo_for_live(args.root, args.dry_run, "remote-browser host install")
     if sudo_err:
         con.error_box(*sudo_err)
         return EXIT_PERMISSION
 
     con.banner(
-        "Armath Remote Browser v{} — Ubuntu Host Setup".format(__version__),
+        "Remote Browser v{} — Ubuntu Host Setup".format(__version__),
         "64-bit Flatpak Chromium + TigerVNC localhost seats + isolated PulseAudio",
     )
     con.kv_table(
@@ -98,7 +98,7 @@ def _cmd_host_install(args, con, input_fn=None):
         con.error_box(
             str(res.get("error", "Host setup failed.")),
             why="Check network connectivity, architecture (x86_64 required), and APT health.",
-            fix="sudo armath-repo-guard diagnose && sudo armath-remote-browser doctor --mode host",
+            fix="sudo apt-repo-guard diagnose && sudo remote-browser doctor --mode host",
         )
         return EXIT_ERROR
 
@@ -120,7 +120,7 @@ def _cmd_host_seat(args, con, input_fn=None):
 
     if args.action in ("add", "remove", "restart", "reset-profile"):
         sudo_err = _require_sudo_for_live(
-            args.root, False, "armath-remote-browser host seat {} {}".format(args.action, args.seat_num or 1)
+            args.root, False, "remote-browser host seat {} {}".format(args.action, args.seat_num or 1)
         )
         if sudo_err:
             con.error_box(*sudo_err)
@@ -140,7 +140,7 @@ def _cmd_host_seat(args, con, input_fn=None):
     if not res.get("ok"):
         con.error_box(
             str(res.get("error", "Seat action failed.")),
-            fix="sudo armath-remote-browser host seat list",
+            fix="sudo remote-browser host seat list",
         )
         return EXIT_ERROR
 
@@ -150,7 +150,7 @@ def _cmd_host_seat(args, con, input_fn=None):
 
     if args.action == "list":
         con.banner(
-            "Armath Remote Browser v{} — Virtual Seats".format(__version__),
+            "Remote Browser v{} — Virtual Seats".format(__version__),
             "Host user: {} | Browser: {} | Geometry: {}".format(
                 res.get("host_user"), res.get("app_id"), res.get("geometry")
             ),
@@ -193,7 +193,7 @@ def _cmd_host_seat(args, con, input_fn=None):
 def _cmd_client_install(args, con, input_fn=None):
     # type: (argparse.Namespace, Console, Optional[Callable[[str], str]]) -> int
     con.banner(
-        "Armath Remote Browser v{} — Raspberry Pi Client Setup".format(__version__),
+        "Remote Browser v{} — Raspberry Pi Client Setup".format(__version__),
         "~585 kB tigervnc-viewer + 1-click remote-chromium launcher + isolated audio",
     )
     con.kv_table(
@@ -236,8 +236,8 @@ def _cmd_client_install(args, con, input_fn=None):
     if not res.get("ok"):
         con.error_box(
             str(res.get("error", "Client setup failed.")),
-            why="Ensure the Pi has network access or run `sudo armath-repo-guard apply` if APT returned 404.",
-            fix="armath-remote-browser doctor --mode client",
+            why="Ensure the Pi has network access or run `sudo apt-repo-guard apply` if APT returned 404.",
+            fix="remote-browser doctor --mode client",
         )
         return EXIT_ERROR
 
@@ -287,7 +287,7 @@ def _cmd_client_config(args, con, input_fn=None):
     if not preview.get("ok"):
         con.error_box(
             str(preview.get("error", "Cannot read client configuration.")),
-            fix=str(preview.get("fix", "armath-remote-browser client install --host armath@armath-pc.local")),
+            fix=str(preview.get("fix", "remote-browser client install --host user@browser-host.local")),
         )
         return EXIT_ERROR
 
@@ -301,10 +301,10 @@ def _cmd_client_config(args, con, input_fn=None):
             con.stdout.write(json.dumps(payload, indent=2, sort_keys=True) + "\n")  # type: ignore
             return EXIT_OK
         cfg = preview["config"]
-        con.banner("Armath Remote Browser v{} — Pi Client Config".format(__version__), str(preview["config_path"]))
+        con.banner("Remote Browser v{} — Pi Client Config".format(__version__), str(preview["config_path"]))
         con.kv_table(
             [
-                ("Host", "{}@{}".format(cfg.get("HOST_USER", "armath"), cfg.get("PRIMARY_HOST", "?"))),
+                ("Host", "{}@{}".format(cfg.get("HOST_USER", "user"), cfg.get("PRIMARY_HOST", "?"))),
                 ("Fallback IP", cfg.get("FALLBACK_IP", "") or "(none)"),
                 ("Seat", ":{}".format(cfg.get("SEAT", "1"))),
                 ("Visual Profile", cfg.get("PROFILE", "fast")),
@@ -387,7 +387,7 @@ def _cmd_doctor(args, con):
         return EXIT_OK if res["ok"] else EXIT_ERROR
 
     con.banner(
-        "Armath Remote Browser v{} — Health Doctor".format(__version__),
+        "Remote Browser v{} — Health Doctor".format(__version__),
         "Mode: {}".format(res["mode"]),
     )
     con.section("Checks")
@@ -402,9 +402,9 @@ def _cmd_doctor(args, con):
         "One or more critical checks failed.",
         why="Inspect the [FAIL] rows above (missing package, stopped host, or SSH key not copied).",
         fix=(
-            "sudo armath-remote-browser host install"
+            "sudo remote-browser host install"
             if res["mode"] == "host"
-            else "armath-remote-browser client install --host armath@armath-pc.local"
+            else "remote-browser client install --host user@browser-host.local"
         ),
     )
     return EXIT_ERROR
@@ -415,9 +415,9 @@ def _cmd_uninstall(args, con, input_fn=None):
     destructive = bool(args.purge_flatpak or args.purge_profiles or args.purge_backups or args.remove_cli)
     if not args.dry_run:
         prompt = (
-            "Uninstall armath-remote-browser AND purge requested data/CLI?"
+            "Uninstall remote-browser AND purge requested data/CLI?"
             if destructive
-            else "Uninstall armath-remote-browser and restore original baseline (Chromium 78 / Chrome 77 stay untouched)?"
+            else "Uninstall remote-browser and restore original baseline (Chromium 78 / Chrome 77 stay untouched)?"
         )
         if not con.confirm(
             prompt,
@@ -439,7 +439,7 @@ def _cmd_uninstall(args, con, input_fn=None):
         dry_run=args.dry_run,
     )
     con.banner(
-        "Armath Remote Browser v{} — Uninstall ({})".format(__version__, res["mode"]),
+        "Remote Browser v{} — Uninstall ({})".format(__version__, res["mode"]),
         "DRY-RUN preview" if args.dry_run else "Baseline restored & cleanup complete",
     )
     for p in res.get("restored", []):
@@ -468,13 +468,13 @@ def _cmd_install_cli(args, con, input_fn=None, bundle_path=None):
         args.root, args.dry_run, "bash {} install-cli".format(os.path.basename(str(bundle)))
     )
     if sudo_err:
-        con.error_box(sudo_err[0], "Installing writes /usr/local/bin/armath-remote-browser and /etc/bash_completion.d/.", sudo_err[2])
+        con.error_box(sudo_err[0], "Installing writes /usr/local/bin/remote-browser and /etc/bash_completion.d/.", sudo_err[2])
         return EXIT_PERMISSION
 
     menu_desktop = render_menu_desktop_entry(__version__)
     preview = install_single_file(
-        "armath-remote-browser",
-        "armath_remote_browser",
+        "remote-browser",
+        "remote_browser",
         str(bundle),
         bash_completion_script(),
         root_dir=args.root,
@@ -482,12 +482,12 @@ def _cmd_install_cli(args, con, input_fn=None, bundle_path=None):
         desktop_entry_text=menu_desktop,
     )
     if not preview.get("ok"):
-        con.error_box(str(preview.get("error")), fix="Copy the original armath-remote-browser-v*.sh release file again.")
+        con.error_box(str(preview.get("error")), fix="Copy the original remote-browser-v*.sh release file again.")
         return EXIT_ERROR
 
     con.banner(
-        "Armath Remote Browser v{} — Install System Command".format(__version__),
-        "Copies this single file to /usr/local/bin so you can type `armath-remote-browser` anywhere.",
+        "Remote Browser v{} — Install System Command".format(__version__),
+        "Copies this single file to /usr/local/bin so you can type `remote-browser` anywhere.",
     )
     current = "not installed"
     if preview["old_layout"] == "single-file":
@@ -530,8 +530,8 @@ def _cmd_install_cli(args, con, input_fn=None, bundle_path=None):
         return EXIT_OK
 
     res = install_single_file(
-        "armath-remote-browser",
-        "armath_remote_browser",
+        "remote-browser",
+        "remote_browser",
         str(bundle),
         bash_completion_script(),
         root_dir=args.root,
@@ -547,22 +547,22 @@ def _cmd_install_cli(args, con, input_fn=None, bundle_path=None):
         con.write_out("  {} Removed legacy {}".format(con.badge("OK", "CLEANED"), path))
     for note in res.get("notes", []):
         con.write_out("  {} {}".format(con.badge("OK", "DONE"), note))
-    con.write_out("\nNext: armath-remote-browser                   (interactive menu)")
-    con.write_out("      sudo armath-remote-browser host install (on Ubuntu 64-bit PC)")
-    con.write_out("      armath-remote-browser client install    (on Raspberry Pi)")
+    con.write_out("\nNext: remote-browser                   (interactive menu)")
+    con.write_out("      sudo remote-browser host install (on Ubuntu 64-bit PC)")
+    con.write_out("      remote-browser client install    (on Raspberry Pi)")
     return EXIT_OK
 
 
 def _installed_cli_status(root_dir):
     # type: (str) -> Tuple[str, str, bool]
     """Return (status_line, install_menu_label, recommend_install) based on /usr/local/bin state."""
-    info = inspect_installed("armath-remote-browser", "armath_remote_browser", root_dir=root_dir)
+    info = inspect_installed("remote-browser", "remote_browser", root_dir=root_dir)
     layout = str(info.get("layout", "none"))
     old_ver = str(info.get("version", ""))
     if layout == "none":
         return (
             "Not installed",
-            "Install `armath-remote-browser` v{} system command (recommended)".format(__version__),
+            "Install `remote-browser` v{} system command (recommended)".format(__version__),
             True,
         )
     if layout == "legacy":
@@ -591,7 +591,7 @@ def _installed_cli_status(root_dir):
             False,
         )
     return (
-        "Other file at /usr/local/bin/armath-remote-browser",
+        "Other file at /usr/local/bin/remote-browser",
         "Replace with single-file v{}".format(__version__),
         False,
     )
@@ -658,7 +658,7 @@ def _interactive_menu(args, con, input_fn=None, sudo_runner=None, bundle_path=No
     while True:
         uname = os.environ.get("SUDO_USER") or os.environ.get("USER") or "pi"
         home = resolve_user_home(uname, root_dir=args.root)
-        cfg_dir = os.path.join(home, ".config", "armath-remote-browser")
+        cfg_dir = os.path.join(home, ".config", "remote-browser")
         is_host = os.path.isfile(os.path.join(cfg_dir, "host.json")) or (
             not os.path.isfile(os.path.join(cfg_dir, "client.conf")) and detect_arch() in ("x86_64", "amd64")
         )
@@ -666,7 +666,7 @@ def _interactive_menu(args, con, input_fn=None, sudo_runner=None, bundle_path=No
         cli_status, install_label, recommend_install = _installed_cli_status(args.root)
 
         con.banner(
-            "Armath Remote Browser v{} — Terminal Control Panel".format(__version__),
+            "Remote Browser v{} — Terminal Control Panel".format(__version__),
             "Role: {} | CLI: {}".format(role_label, cli_status),
         )
 
@@ -848,7 +848,7 @@ def _check_unknown_command(argv, stderr_stream):
             return None
         matches = difflib.get_close_matches(tok, KNOWN_COMMANDS, n=3, cutoff=0.5)
         stderr_stream.write(  # type: ignore
-            "armath-remote-browser: '{}' is not a command. See 'armath-remote-browser --help'.\n".format(tok)
+            "remote-browser: '{}' is not a command. See 'remote-browser --help'.\n".format(tok)
         )
         if matches:
             stderr_stream.write("\nDid you mean:\n")  # type: ignore
@@ -877,25 +877,25 @@ def build_parser():
 
     epilog = (
         "Examples:\n"
-        "  armath-remote-browser                                     Interactive control panel (auto-sudo)\n"
-        "  sudo armath-remote-browser host install --seats 2 -y      Set up Ubuntu Host non-interactively\n"
-        "  sudo armath-remote-browser host seat list --json          List seats & audio sinks as JSON\n"
-        "  armath-remote-browser client install --host armath@armath-pc.local --fallback-ip 192.168.1.52 -y\n"
-        "  armath-remote-browser client config --profile crisp -n    Preview profile switch (dry-run)\n"
-        "  armath-remote-browser doctor --json                       Machine-readable JSON health report\n"
-        "  armath-remote-browser help host                           Show help for a specific command\n"
-        "  armath-remote-browser gui [--lang en|ru|hy]               Open trilingual desktop GUI (default: en)\n\n"
+        "  remote-browser                                     Interactive control panel (auto-sudo)\n"
+        "  sudo remote-browser host install --seats 2 -y      Set up Ubuntu Host non-interactively\n"
+        "  sudo remote-browser host seat list --json          List seats & audio sinks as JSON\n"
+        "  remote-browser client install --host user@browser-host.local --fallback-ip 192.168.1.52 -y\n"
+        "  remote-browser client config --profile crisp -n    Preview profile switch (dry-run)\n"
+        "  remote-browser doctor --json                       Machine-readable JSON health report\n"
+        "  remote-browser help host                           Show help for a specific command\n"
+        "  remote-browser gui [--lang en|ru|hy]               Open trilingual desktop GUI (default: en)\n\n"
         "Exit Codes:\n"
         "  0 = OK   1 = Error   2 = Usage   3 = Needs sudo   130 = Ctrl+C\n"
     )
     parser = argparse.ArgumentParser(
-        prog="armath-remote-browser",
+        prog="remote-browser",
         parents=[shared_root],
         formatter_class=argparse.RawDescriptionHelpFormatter,
         description="Remote Modern Browser for Raspberry Pi (Ubuntu 64-bit Host + 32-bit Pi Client, smooth WebGL visuals + isolated audio).",
         epilog=epilog,
     )
-    parser.add_argument("-V", "--version", action="version", version="armath-remote-browser {}".format(__version__))
+    parser.add_argument("-V", "--version", action="version", version="remote-browser {}".format(__version__))
     parser.add_argument("--root", default="/", help=argparse.SUPPRESS)
     sub = parser.add_subparsers(dest="command")
 
@@ -904,7 +904,7 @@ def build_parser():
     host_sub = p_host.add_subparsers(dest="host_action")
 
     p_h_inst = host_sub.add_parser("install", parents=[shared_sub], help="Install Flatpak Chromium, TigerVNC, Openbox, isolated PulseAudio & systemd seats.")
-    p_h_inst.add_argument("--user", default=os.environ.get("SUDO_USER") or "armath", help="Desktop username owning VNC seats (default: armath).")
+    p_h_inst.add_argument("--user", default=os.environ.get("SUDO_USER") or os.environ.get("USER") or "user", help="Desktop username owning VNC seats (default: current user).")
     p_h_inst.add_argument("--seats", type=int, default=1, help="Number of isolated Pi seats :1..:N to enable (default: 1).")
     p_h_inst.add_argument("--browser", choices=["chromium", "chrome"], default="chromium", help="Flatpak browser (default: chromium, 100%% open-source).")
     p_h_inst.add_argument("--geometry", default="1280x720", help="Default seat geometry (default: 1280x720).")
@@ -915,7 +915,7 @@ def build_parser():
     p_h_seat = host_sub.add_parser("seat", parents=[shared_sub], help="List, add, remove, restart, or reset-profile on virtual Pi seats (:1..:8).")
     p_h_seat.add_argument("action", choices=["list", "add", "remove", "restart", "reset-profile"])
     p_h_seat.add_argument("seat_num", nargs="?", type=int, default=None, help="Seat number (1..8).")
-    p_h_seat.add_argument("--user", default=os.environ.get("SUDO_USER") or "armath")
+    p_h_seat.add_argument("--user", default=os.environ.get("SUDO_USER") or os.environ.get("USER") or "user")
     p_h_seat.add_argument("--json", action="store_true", help="Emit machine-readable JSON on stdout.")
     p_h_seat.add_argument("--root", default=argparse.SUPPRESS)
 
@@ -924,7 +924,7 @@ def build_parser():
     client_sub = p_client.add_subparsers(dest="client_action")
 
     p_c_inst = client_sub.add_parser("install", parents=[shared_sub], help="Install tigervnc-viewer, SSH keys, and 1-click remote-chromium launcher.")
-    p_c_inst.add_argument("--host", default="armath@armath-pc.local", help="Host spec user@hostname (default: armath@armath-pc.local).")
+    p_c_inst.add_argument("--host", default="user@browser-host.local", help="Host spec user@hostname (default: user@browser-host.local).")
     p_c_inst.add_argument("--fallback-ip", default="", help="Optional fallback LAN IP if mDNS (.local) is blocked (e.g. 192.168.1.52).")
     p_c_inst.add_argument("--seat", type=int, default=1, help="Seat number on Ubuntu Host (:1, :2, ... default: 1).")
     p_c_inst.add_argument("--profile", choices=["fast", "crisp"], default="fast", help="fast=720p smooth video (default), crisp=native 1080p.")
@@ -962,12 +962,12 @@ def build_parser():
         p_doc.add_argument("--root", default=argparse.SUPPRESS)
 
     # INSTALL-CLI
-    p_ic = sub.add_parser("install-cli", parents=[shared_sub], help="Install this single-file release as the `armath-remote-browser` system command.")
+    p_ic = sub.add_parser("install-cli", parents=[shared_sub], help="Install this single-file release as the `remote-browser` system command.")
     p_ic.add_argument("-n", "--dry-run", action="store_true", help="Show what would be installed without writing anything.")
     p_ic.add_argument("--root", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
 
     # UNINSTALL
-    p_un = sub.add_parser("uninstall", parents=[shared_sub], help="Cleanly remove armath-remote-browser without touching Chromium 78 or Chrome 77.")
+    p_un = sub.add_parser("uninstall", parents=[shared_sub], help="Cleanly remove remote-browser without touching Chromium 78 or Chrome 77.")
     p_un.add_argument("--mode", choices=["auto", "host", "client"], default="auto")
     p_un.add_argument("--user", default=None)
     p_un.add_argument("--purge-flatpak", action="store_true", help="(Host only) Also uninstall Flatpak Chromium.")
@@ -983,7 +983,7 @@ def build_parser():
     p_gui.add_argument("--root", default=argparse.SUPPRESS)
 
     # HELP
-    p_help = sub.add_parser("help", parents=[shared_sub], help="Show help for armath-remote-browser or a specific command.")
+    p_help = sub.add_parser("help", parents=[shared_sub], help="Show help for remote-browser or a specific command.")
     p_help.add_argument("topic", nargs="?", default=None, help="Command name (e.g. host, client, doctor, uninstall).")
 
     # COMPLETION

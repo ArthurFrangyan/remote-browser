@@ -1,8 +1,14 @@
 # Changelog
 
-All notable changes to **Armath Remote Modern Browser (`armath-remote-browser`)** are documented in this file.
+All notable changes to **Remote Browser (`remote-browser`)** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
+
+## [0.5.0] - 2026-12-19
+
+### Changed
+- **General Open-Source Project Rename (`armath-remote-browser` → `remote-browser`):**
+  - Renamed CLI command, Python package, desktop entries (`remote-browser.desktop`, `remote-chromium.desktop`), systemd template unit (`remote-browser@.service`), PulseAudio virtual sinks (`remote_browser_seat_N`), environment variables (`REMOTE_BROWSER_VNC_PASSWORD`, `REMOTE_BROWSER_SEAT`), config/cache/backup paths (`~/.config/remote-browser`, `~/.cache/remote-browser`, `~/.vnc/.remote-browser-baseline`), default host placeholder (`user@browser-host.local`), and single-file release deliverables (`dist/v0.5.0/remote-browser-v0.5.0.sh` & `dist/v0.5.0/Remote-Browser-v0.5.0.desktop`) to general-purpose names for any Linux host + thin client pair.
 
 ## [0.4.0] - 2026-12-19
 

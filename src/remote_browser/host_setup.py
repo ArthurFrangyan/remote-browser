@@ -70,14 +70,14 @@ def _ensure_vnc_password(host_user, host_home, vnc_password_file=None, dry_run=F
             secret = fh.read().strip()
         if len(secret) < 6:
             raise RuntimeError("VNC password in {} must be at least 6 characters.".format(vnc_password_file))
-    elif os.environ.get("ARMATH_VNC_PASSWORD", "").strip():
-        secret = os.environ.get("ARMATH_VNC_PASSWORD", "").strip()
+    elif os.environ.get("REMOTE_BROWSER_VNC_PASSWORD", "").strip():
+        secret = os.environ.get("REMOTE_BROWSER_VNC_PASSWORD", "").strip()
         if len(secret) < 6:
-            raise RuntimeError("ARMATH_VNC_PASSWORD must be at least 6 characters.")
+            raise RuntimeError("REMOTE_BROWSER_VNC_PASSWORD must be at least 6 characters.")
     else:
         if not (hasattr(sys.stdin, "isatty") and sys.stdin.isatty()):
             raise RuntimeError(
-                "No interactive terminal for VNC password prompt. Pass --vnc-password-file <path> or set ARMATH_VNC_PASSWORD."
+                "No interactive terminal for VNC password prompt. Pass --vnc-password-file <path> or set REMOTE_BROWSER_VNC_PASSWORD."
             )
         secret = ""
         while len(secret) < 6:
@@ -107,7 +107,7 @@ def _ensure_vnc_password(host_user, host_home, vnc_password_file=None, dry_run=F
 
 
 def install_host(
-    host_user="armath",
+    host_user="user",
     seats=1,
     browser="chromium",
     geometry="1280x720",
@@ -150,8 +150,8 @@ def install_host(
                 notes.append("[DRY-RUN] Would add ppa:flatpak/stable for Ubuntu {}".format(os_rel.get("VERSION_ID", "")))
             notes.append("[DRY-RUN] Would add Flathub remote and install Flatpak {}".format(app_id))
         else:
-            if shutil.which("armath-repo-guard"):
-                notes.append("Tip: armath-repo-guard detected on PATH (run `sudo armath-repo-guard apply` anytime to silence EOL repo warnings).")
+            if shutil.which("apt-repo-guard"):
+                notes.append("Tip: apt-repo-guard detected on PATH (run `sudo apt-repo-guard apply` anytime to silence EOL repo warnings).")
             run_apt_update_tolerant()
             if _needs_flatpak_ppa(os_rel):
                 apt_install_packages(["software-properties-common"])
@@ -181,15 +181,15 @@ def install_host(
                 notes.append("UFW is active — allowed SSH port 22/tcp (VNC stays localhost-only!).")
 
     # 2. Write Openbox kiosk rule, resilient xstartup-seat.sh, and host config JSON
-    cfg_dir = os.path.join(host_home, ".config", "armath-remote-browser")
+    cfg_dir = os.path.join(host_home, ".config", "remote-browser")
     openbox_path = os.path.join(cfg_dir, "openbox-kiosk-rc.xml")
     xstartup_path = os.path.join(cfg_dir, "xstartup-seat.sh")
     host_conf_path = os.path.join(cfg_dir, "host.json")
     vnc_dir = os.path.join(host_home, ".vnc")
     vnc_xstartup = os.path.join(vnc_dir, "xstartup")
     vnc_passwd = os.path.join(vnc_dir, "passwd")
-    baseline_dir = os.path.join(vnc_dir, ".armath-baseline")
-    unit_path = os.path.join(root_dir, "etc", "systemd", "system", "armath-browser@.service")
+    baseline_dir = os.path.join(vnc_dir, ".remote-browser-baseline")
+    unit_path = os.path.join(root_dir, "etc", "systemd", "system", "remote-browser@.service")
     local_apps_dir = os.path.join(host_home, ".local", "share", "applications")
     local_desktop_link = os.path.join(local_apps_dir, "{}.desktop".format(app_id))
 
@@ -274,7 +274,7 @@ def install_host(
         if not dry_run:
             run_cmd(["systemctl", "daemon-reload"], timeout=30)
             for seat in range(1, seats + 1):
-                unit = "armath-browser@{}.service".format(seat)
+                unit = "remote-browser@{}.service".format(seat)
                 run_cmd(["systemctl", "enable", "--now", unit], timeout=30)
                 notes.append("Enabled & started {} (display :{}, 127.0.0.1:590{}).".format(unit, seat, seat))
 
@@ -288,11 +288,11 @@ def install_host(
     }
 
 
-def manage_host_seats(action, seat_num=None, host_user="armath", root_dir="/"):
+def manage_host_seats(action, seat_num=None, host_user="user", root_dir="/"):
     # type: (str, Optional[int], str, str) -> Dict[str, object]
     live = is_live_linux_root(root_dir)
     host_home = resolve_user_home(host_user, root_dir=root_dir)
-    host_conf_path = os.path.join(host_home, ".config", "armath-remote-browser", "host.json")
+    host_conf_path = os.path.join(host_home, ".config", "remote-browser", "host.json")
     meta = {
         "host_user": host_user,
         "browser": "chromium",
@@ -317,7 +317,7 @@ def manage_host_seats(action, seat_num=None, host_user="armath", root_dir="/"):
                     "seat": s,
                     "display": ":{}".format(s),
                     "vnc_port": 5900 + s,
-                    "audio_sink": "armath_pi_{}".format(s),
+                    "audio_sink": "remote_browser_seat_{}".format(s),
                     "profile_dir": prof_dir,
                     "profile_exists": os.path.isdir(prof_dir),
                 }
@@ -335,7 +335,7 @@ def manage_host_seats(action, seat_num=None, host_user="armath", root_dir="/"):
     if seat_num is None or seat_num < 1 or seat_num > 8:
         return {"ok": False, "error": "Please specify a valid seat number between 1 and 8."}
 
-    unit = "armath-browser@{}.service".format(seat_num)
+    unit = "remote-browser@{}.service".format(seat_num)
     if action == "add":
         if seat_num not in seats:
             seats.append(seat_num)

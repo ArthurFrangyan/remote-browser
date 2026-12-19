@@ -9,7 +9,7 @@ SRC_DIR = os.path.join(REPO_ROOT, "src")
 if SRC_DIR not in sys.path:
     sys.path.insert(0, SRC_DIR)
 
-from armath_remote_browser.templates import (
+from remote_browser.templates import (
     render_openbox_kiosk_xml,
     render_pi_desktop_entry,
     render_remote_chromium_launcher,
@@ -26,7 +26,7 @@ class TestTemplatesAndFlags(unittest.TestCase):
         self.assertIn("while true; do", script)
         # Isolated per-seat virtual sink so audio never leaks to Ubuntu PC speakers
         self.assertIn("module-null-sink", script)
-        self.assertIn("armath_pi_${SEAT}", script)
+        self.assertIn("remote_browser_seat_${SEAT}", script)
         self.assertIn("--socket=pulseaudio", script)
         self.assertIn("PULSE_SINK=", script)
         # Per-seat profile isolation
@@ -40,11 +40,11 @@ class TestTemplatesAndFlags(unittest.TestCase):
         self.assertIn("vncconfig -nowin", script)
 
     def test_systemd_unit_is_localhost_only_with_safe_stale_lock_cleanup(self):
-        unit = render_systemd_unit("armath", "/home/armath", geometry="1280x720")
+        unit = render_systemd_unit("user", "/home/user", geometry="1280x720")
         self.assertNotIn("\r", unit)
         self.assertIn("-localhost yes", unit)
         self.assertIn("-fg", unit)
-        self.assertIn('Environment="HOME=/home/armath"', unit)
+        self.assertIn('Environment="HOME=/home/user"', unit)
         self.assertIn("/tmp/.X%i-lock", unit)
         self.assertIn("ExecStartPre=/bin/sh -c", unit)
 

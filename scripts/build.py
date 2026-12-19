@@ -3,8 +3,8 @@
 
 Outputs (matching https-time-sync's dual single-file release pattern):
 
-    dist/v<VERSION>/armath-remote-browser-v<VERSION>.sh      (English git-style CLI for scripts & SSH)
-    dist/v<VERSION>/Armath-Remote-Browser-v<VERSION>.desktop (Double-click GUI with EN/RU/HY switcher)
+    dist/v<VERSION>/remote-browser-v<VERSION>.sh      (English git-style CLI for scripts & SSH)
+    dist/v<VERSION>/Remote-Browser-v<VERSION>.desktop (Double-click GUI with EN/RU/HY switcher)
 
 Same single file sets up both 64-bit Ubuntu Host AND 32-bit Raspberry Pi Client!
 Both files verify their embedded zlib payload with SHA-256 and load modules straight from memory
@@ -23,19 +23,19 @@ import subprocess
 import sys
 import zlib
 
-APP_NAME = "armath-remote-browser"
-DESKTOP_PREFIX = "Armath-Remote-Browser"
-PACKAGE = "armath_remote_browser"
+APP_NAME = "remote-browser"
+DESKTOP_PREFIX = "Remote-Browser"
+PACKAGE = "remote_browser"
 DESCRIPTION = "Modern Flatpak Chromium streamed from a 64-bit Ubuntu PC to Raspberry Pis (smooth visuals + isolated audio)."
 ICON_NAME = "web-browser"
 DESKTOP_CATEGORIES = "Network;System;Settings;"
-BUNDLE_MARKER = "ARMATH-SINGLE-FILE-BUNDLE"
+BUNDLE_MARKER = "SINGLE-FILE-BUNDLE"
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 
 DESKTOP_META = {
-    "name_en": "Armath Remote Browser",
-    "name_ru": "Armath Remote Browser — Удалённый браузер",
-    "name_hy": "Armath Remote Browser — Հեռակա բրաուզեր",
+    "name_en": "Remote Browser",
+    "name_ru": "Remote Browser — Удалённый браузер",
+    "name_hy": "Remote Browser — Հեռակա բրաուզեր",
     "generic_en": "Remote Modern Browser Manager",
     "generic_ru": "Менеджер удалённого современного браузера",
     "generic_hy": "Հեռակա ժամանակակից բրաուզերի կառավարիչ",
