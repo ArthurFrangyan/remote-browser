@@ -10,6 +10,7 @@ from typing import Dict, List, Optional
 
 from .baseline import capture_once_baseline
 from .options import resolve_browser_option
+from .peergrid_bridge import register_host_with_peergrid
 from .sysutils import (
     apt_install_packages,
     atomic_write,
@@ -352,6 +353,9 @@ def install_host(
                     run_cmd(["systemctl", "disable", unit], timeout=20)
                     run_cmd(["systemctl", "start", unit], timeout=30)
                     notes.append("Started {} without boot auto-start (--no-autostart; display :{}, 127.0.0.1:590{}).".format(unit, seat, seat))
+            pg_res = register_host_with_peergrid(host_user=host_user, seats=seats, port=5901)
+            if pg_res.get("ok"):
+                notes.append("Advertised `remote-browser-host` ({} seat(s)) to PeerGrid for zero-typing Pi discovery.".format(seats))
 
     return {
         "ok": True,

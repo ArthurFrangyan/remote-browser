@@ -27,6 +27,7 @@ from .options import (
     resolve_browser_option,
     should_show_browser_picker,
 )
+from .peergrid_bridge import discover_host_via_peergrid
 from .selfinstall import inspect_installed, install_single_file, version_tuple
 from .sysutils import detect_arch, is_live_linux_root, parse_os_release, resolve_user_home
 from .tui import (
@@ -364,8 +365,53 @@ def _cmd_host_seat(args, con, input_fn=None):
     return EXIT_OK
 
 
+def _cmd_client_discover(args, con):
+    # type: (argparse.Namespace, Console) -> int
+    as_json = getattr(args, "json", False)
+    res = discover_host_via_peergrid(default_host_user=args.host_user)
+    if as_json:
+        con.stdout.write(json.dumps(res, indent=2, sort_keys=True) + "\n")  # type: ignore
+        return EXIT_OK if res.get("found") else EXIT_ERROR
+    if not res.get("found"):
+        con.error_box(
+            "No PeerGrid remote-browser-host found.",
+            why="Reason: {}.".format(res.get("reason", "unknown")),
+            fix="Pass `--host user@browser-host.local` manually, or install & start PeerGrid on your Ubuntu Host PC.",
+        )
+        return EXIT_ERROR
+    con.banner("Remote Browser v{} — PeerGrid Auto-Discovery".format(__version__), "Best idle Browser Host PC found")
+    con.kv_table(
+        [
+            ("Host Spec", str(res["host_spec"])),
+            ("Fallback IP", str(res["fallback_ip"] or "(none)")),
+            ("Desk / Hardware", "{} ({})".format(res["desk_name"], res["hardware_id"])),
+            ("Helper Load", "{} (idle_score={}/100)".format(res["helper_state"], res["idle_score"])),
+        ]
+    )
+    con.write_out("\nQuick install: remote-browser client install --auto -y")
+    return EXIT_OK
+
+
 def _cmd_client_install(args, con, input_fn=None):
     # type: (argparse.Namespace, Console, Optional[Callable[[str], str]]) -> int
+    if getattr(args, "auto", False):
+        disc = discover_host_via_peergrid()
+        if not disc.get("found"):
+            con.error_box(
+                "Could not auto-discover a Browser Host PC via PeerGrid.",
+                why="Reason: {}.".format(disc.get("reason", "peergrid_not_installed")),
+                fix="Run `remote-browser client install --host user@browser-host.local --fallback-ip 192.168.1.52` instead.",
+            )
+            return EXIT_ERROR
+        args.host = str(disc["host_spec"])
+        if not args.fallback_ip and disc.get("fallback_ip"):
+            args.fallback_ip = str(disc["fallback_ip"])
+        con.write_out(
+            "{} Auto-discovered least-loaded Host via PeerGrid: {} (score {}/100)".format(
+                con.badge("OK", "PEERGRID"), args.host, disc.get("idle_score", 0)
+            )
+        )
+
     if is_live_linux_root(args.root) and not args.dry_run and not shutil.which("xtigervncviewer"):
         perm_rc = _enforce_root_or_elevate(
             args,
@@ -1347,6 +1393,7 @@ def build_parser():
     client_sub = p_client.add_subparsers(dest="client_action")
 
     p_c_inst = client_sub.add_parser("install", parents=[shared_sub], help="Install tigervnc-viewer, SSH keys, and 1-click remote-chromium launcher.")
+    p_c_inst.add_argument("--auto", action="store_true", help="Auto-discover the best idle Browser Host PC via PeerGrid (optional; falls back cleanly if unused).")
     p_c_inst.add_argument("--host", default="user@browser-host.local", help="Host spec user@hostname (default: user@browser-host.local).")
     p_c_inst.add_argument("--fallback-ip", default="", help="Optional fallback LAN IP if mDNS (.local) is blocked (e.g. 192.168.1.52).")
     p_c_inst.add_argument("--seat", type=int, default=1, help="Seat number on Ubuntu Host (:1, :2, ... default: 1).")
@@ -1375,6 +1422,11 @@ def build_parser():
     p_c_cfg.add_argument("-n", "--dry-run", action="store_true", help="Preview diff without saving.")
     p_c_cfg.add_argument("--user", default=None)
     p_c_cfg.add_argument("--root", default=argparse.SUPPRESS)
+
+    p_c_disc = client_sub.add_parser("discover", parents=[shared_sub], help="Query optional PeerGrid for the least-loaded Browser Host PC on the LAN.")
+    p_c_disc.add_argument("--host-user", default="user", help="Default SSH username on the Host PC if not advertised (default: user).")
+    p_c_disc.add_argument("--json", action="store_true", help="Emit machine-readable JSON on stdout.")
+    p_c_disc.add_argument("--root", default=argparse.SUPPRESS)
 
     # DOCTOR / STATUS
     for cmd_name in ("doctor", "status"):
@@ -1476,6 +1528,8 @@ def main(argv=None, stdout=None, stderr=None, stdin=None, input_fn=None):
                 return _cmd_client_install(args, con, input_fn=input_fn)
             if args.client_action == "config":
                 return _cmd_client_config(args, con, input_fn=input_fn)
+            if args.client_action == "discover":
+                return _cmd_client_discover(args, con)
             parser.parse_args(["client", "--help"])
             return EXIT_OK
 

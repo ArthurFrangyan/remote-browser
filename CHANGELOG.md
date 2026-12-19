@@ -4,6 +4,13 @@ All notable changes to **Remote Browser (`remote-browser`)** are documented in t
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.1] - 2026-12-20
+
+### Added
+- **Optional Zero-Typing PeerGrid Integration (`peergrid_bridge.py`, `host_setup.py`, `cli.py`):**
+  - Ubuntu Host (`host install`) automatically registers `remote-browser-host` (with seat count) into `peergrid` if `peergrid` is installed — completely skipped with zero error if `peergrid` is absent.
+  - Added `remote-browser client discover [--json]` and `remote-browser client install --auto` to auto-select the healthiest, least-loaded Ubuntu Browser Host PC via `peergrid find --service remote-browser-host --best-idle --json`.
+
 ## [0.7.0] - 2026-12-19
 
 ### Added
