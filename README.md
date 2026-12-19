@@ -2,10 +2,10 @@
 
 Standalone, 100% open-source installer and launcher that streams modern **Flatpak Chromium** from a 64-bit Ubuntu PC (`browser-host`) to one or more older 32-bit Raspberry Pis (`pi-client`) with **smooth WebGL-safe visuals AND isolated per-Pi audio** — adding only **~585 kB** (`tigervnc-viewer`) on the Pi and leaving **native Chromium 78** and **legacy Google Chrome 77** 100% untouched.
 
-- **Triple Single-File Releases (`v0.6.0`):**
-  - **Native `.deb` Installer (`remote-browser_0.6.0_all.deb` — Recommended for Ubuntu & Raspberry Pi Desktop):** Double-click straight in `Downloads` or USB → click **Install** → **100% trusted icon in the Applications Menu** (zero "Untrusted application" popup, zero `chmod +x`, zero terminal!).
-  - **Portable Double-Click GUI (`Remote-Browser-v0.6.0.desktop`):** Portable USB run-without-install for Raspberry Pi OS (`pcmanfm`); trilingual `EN` (default) / `RU` / `HY` with guided **Step 1 (Host PC) → Step 2 (Raspberry Pi)** cards, plain helper hints, and copy-ready Host Address + LAN IP display.
-  - **Automation-First CLI (`remote-browser-v0.6.0.sh`):** Strictly English, `git`-standard (`--help`, `help <cmd>`, `-n`/`-y`/`-q`/`-v`/`-V`, flags before or after subcommands, concise `Did you mean` typo hints), guided Host & Client terminal menus, 100% non-blocking when scripted, and launches the GUI anytime with `bash remote-browser-v0.6.0.sh gui`.
+- **Triple Single-File Releases (`v0.6.1`):**
+  - **Native `.deb` Installer (`remote-browser_0.6.1_all.deb` — Recommended for Ubuntu & Raspberry Pi Desktop):** Double-click straight in `Downloads` or USB → click **Install** → **100% trusted icon in the Applications Menu** (zero "Untrusted application" popup, zero `chmod +x`, zero terminal!).
+  - **Portable Double-Click GUI (`Remote-Browser-v0.6.1.desktop`):** Portable USB run-without-install for Raspberry Pi OS (`pcmanfm`); trilingual `EN` (default) / `RU` / `HY` with guided **Step 1 (Host PC) → Step 2 (Raspberry Pi)** cards, plain helper hints, and copy-ready Host Address + LAN IP display.
+  - **Automation-First CLI (`remote-browser-v0.6.1.sh`):** Strictly English, `git`-standard (`--help`, `help <cmd>`, `-n`/`-y`/`-q`/`-v`/`-V`, flags before or after subcommands, concise `Did you mean` typo hints), guided Host & Client terminal menus, 100% non-blocking when scripted, and launches the GUI anytime with `bash remote-browser-v0.6.1.sh gui`.
 - **Zero `PYTHONPATH` / zero `pip`:** Runs on pure Python 3.6+ stdlib (`Ubuntu 18.04` Python `3.6.9`, `Raspbian 10` Python `3.7.3`) + POSIX/Bash.
 - **Best-Practice Terminal UX:** Run `bash remote-browser-v0.5.0.sh` (even **without `sudo`**!) for a looping role-aware Host/Client control panel with live installed status, smart defaults, and automatic `sudo` elevation when needed — or script cleanly with `--json`, `--yes` (`-y`), `-q`/`-v`, `--no-color`/`NO_COLOR`, automatic ASCII fallback, Before→After config diffs, Problem/Why/Fix error cards, semantic exit codes (`0/1/2/3/130`), single-instance seat PID locking + CRLF-safe non-executing `client.conf` parser in `remote-chromium`, and `bash` tab completion for both `remote-browser` and `remote-chromium`.
 - **Smooth Visuals:** Smart `fast` (`1280x720` fullscreen, 2.25x faster video) vs. `crisp` (native `1080p`) modes, `chacha20-poly1305` SSH without double-compression, `Tight` L2/Q7 encoding, `--disable-smooth-scrolling` (zero rubbery scroll lag), borderless Openbox, clipboard copy/paste (`vncconfig`), auto-relaunch loop (no empty black screen!), and WebGL SwiftShader (`Tinkercad` & `Scratch 3` work!).
@@ -15,37 +15,37 @@ Standalone, 100% open-source installer and launcher that streams modern **Flatpa
 
 ## Quick Start (Single-File Releases — Recommended)
 
-Build all 3 release files into `dist/v0.6.0/`:
+Build all 3 release files into `dist/v0.6.1/`:
 ```bash
 python3 scripts/build.py
 ```
 
 | Edition | Best For | Release File |
 |---|---|---|
-| **`.deb` Package (Recommended)** | **Ubuntu Desktop & Raspberry Pi Desktop** (double-click in `Downloads`, zero trust prompt!) | `dist/v0.6.0/remote-browser_0.6.0_all.deb` |
-| **Portable `.desktop` (EN / RU / HY)** | Raspberry Pi OS USB drive (`pcmanfm`, no install) | `dist/v0.6.0/Remote-Browser-v0.6.0.desktop` |
-| **CLI Script (English)** | Automation, other scripts, SSH, headless Pis (or `bash ... gui`) | `dist/v0.6.0/remote-browser-v0.6.0.sh` |
+| **`.deb` Package (Recommended)** | **Ubuntu Desktop & Raspberry Pi Desktop** (double-click in `Downloads`, zero trust prompt!) | `dist/v0.6.1/remote-browser_0.6.1_all.deb` |
+| **Portable `.desktop` (EN / RU / HY)** | Raspberry Pi OS USB drive (`pcmanfm`, no install) | `dist/v0.6.1/Remote-Browser-v0.6.1.desktop` |
+| **CLI Script (English)** | Automation, other scripts, SSH, headless Pis (or `bash ... gui`) | `dist/v0.6.1/remote-browser-v0.6.1.sh` |
 
 ### Option 1: Double-Click `.deb` Installer (Zero Trust Errors on Ubuntu & Pi OS)
-1. Double-click **`remote-browser_0.6.0_all.deb`** right in `Downloads` or on a USB drive *(same file works on Ubuntu PC AND Raspberry Pi! Or run `sudo dpkg -i remote-browser_0.6.0_all.deb`)*.
+1. Double-click **`remote-browser_0.6.1_all.deb`** right in `Downloads` or on a USB drive *(same file works on Ubuntu PC AND Raspberry Pi! Or run `sudo dpkg -i remote-browser_0.6.1_all.deb`)*.
 2. Click **Install** and enter your password once.
 3. Open **Remote Browser Setup** from your **Applications Menu** (trusted automatically!), switch `EN` / `RU` / `HY` in the top-right corner anytime, and follow the built-in **Step 1 (Ubuntu PC) → Step 2 (Raspberry Pi)** guide!
 
 ### Option 2: Portable GUI Without Installing
-- **On Raspberry Pi OS:** Double-click **`Remote-Browser-v0.6.0.desktop`** *(choose Execute)*.
-- **On Ubuntu (without moving/trusting `.desktop`):** Run `bash remote-browser-v0.6.0.sh gui` from any folder.
+- **On Raspberry Pi OS:** Double-click **`Remote-Browser-v0.6.1.desktop`** *(choose Execute)*.
+- **On Ubuntu (without moving/trusting `.desktop`):** Run `bash remote-browser-v0.6.1.sh gui` from any folder.
 
 ### Option 3: `git`-Style Scriptable CLI (English, Automation-Ready)
 
 On `browser-host` (64-bit Ubuntu Host):
 ```bash
-sudo bash remote-browser-v0.6.0.sh install-cli
+sudo bash remote-browser-v0.6.1.sh install-cli
 sudo remote-browser host install --user ubuntu --seats 1 --vnc-password-file /path/to/pw -y
 ```
 
 On `pi-client` (32-bit Raspberry Pi Client):
 ```bash
-sudo bash remote-browser-v0.6.0.sh install-cli
+sudo bash remote-browser-v0.6.1.sh install-cli
 remote-browser client install --host user@browser-host.local --fallback-ip 192.168.1.52 --seat 1 -y
 ```
 

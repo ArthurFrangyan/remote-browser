@@ -4,6 +4,7 @@ import argparse
 import difflib
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -28,17 +29,98 @@ from .tui import (
 from .uninstall import run_uninstall
 
 
-def _require_sudo_for_live(root_dir, dry_run, cmd_hint):
-    # type: (str, bool, str) -> Optional[Tuple[str, str, str]]
-    if dry_run or not is_live_linux_root(root_dir):
+def _build_sudo_cmd(raw_argv=None, fallback_cmd="remote-browser host install"):
+    # type: (Optional[List[str]], str) -> Tuple[List[str], str]
+    """Return (exec_argv_without_sudo, copy_paste_sudo_display) preserving exact flags."""
+    if raw_argv is not None:
+        if BUNDLE_PATH and os.path.isfile(str(BUNDLE_PATH)):
+            exec_cmd = [sys.executable, "-B", str(BUNDLE_PATH)] + list(raw_argv)
+            display = "sudo bash {} {}".format(
+                shlex.quote(os.path.basename(str(BUNDLE_PATH))),
+                " ".join(shlex.quote(a) for a in raw_argv),
+            ).strip()
+        else:
+            prog = os.path.basename(sys.argv[0]) or "remote-browser"
+            exec_cmd = [sys.executable, "-B", os.path.realpath(sys.argv[0])] + list(raw_argv)
+            display = "sudo {} {}".format(
+                shlex.quote(prog),
+                " ".join(shlex.quote(a) for a in raw_argv),
+            ).strip()
+        return exec_cmd, display
+    return [], "sudo {}".format(fallback_cmd)
+
+
+def _require_sudo_for_live(
+    root_dir,
+    dry_run,
+    cmd_hint,
+    why="This operation installs packages or writes systemd/system files under /etc or /usr/local.",
+    supports_dry_run=True,
+    raw_argv=None,
+    force_non_root=False,
+):
+    # type: (str, bool, str, str, bool, Optional[List[str]], bool) -> Optional[Tuple[str, str, str, List[str]]]
+    if dry_run:
         return None
-    if hasattr(os, "geteuid") and os.geteuid() != 0:
-        return (
-            "Administrator privileges required.",
-            "This operation installs packages or writes systemd/system files under /etc or /usr/local.",
-            "sudo {}".format(cmd_hint),
-        )
-    return None
+    if not force_non_root:
+        if not is_live_linux_root(root_dir):
+            return None
+        if not (hasattr(os, "geteuid") and os.geteuid() != 0):
+            return None
+    exec_cmd, display = _build_sudo_cmd(raw_argv=raw_argv, fallback_cmd=cmd_hint)
+    fix = display
+    if supports_dry_run:
+        fix += "\n       (Tip: add -n / --dry-run to preview safely without sudo.)"
+    return ("Administrator privileges required (not running as root).", why, fix, exec_cmd)
+
+
+def _enforce_root_or_elevate(
+    args,
+    con,
+    cmd_hint,
+    why="This operation installs packages or writes systemd/system files under /etc or /usr/local.",
+    supports_dry_run=True,
+    dry_run=False,
+    input_fn=None,
+    sudo_runner=None,
+    force_non_root=False,
+):
+    # type: (argparse.Namespace, Console, str, str, bool, bool, Optional[Callable[[str], str]], Optional[Callable[[List[str]], int]], bool) -> Optional[int]
+    """Fail fast on missing root privileges; offer 1-key sudo re-run on interactive TTY only."""
+    raw_argv = getattr(args, "_raw_argv", None)
+    perm_err = _require_sudo_for_live(
+        args.root,
+        dry_run,
+        cmd_hint=cmd_hint,
+        why=why,
+        supports_dry_run=supports_dry_run,
+        raw_argv=raw_argv,
+        force_non_root=force_non_root,
+    )
+    if not perm_err:
+        return None
+    problem, reason, fix, exec_cmd = perm_err
+    con.error_box(problem, reason, fix)
+
+    can_prompt = (
+        (con.interactive or input_fn is not None)
+        and not getattr(args, "yes", False)
+        and not getattr(args, "json", False)
+        and not getattr(args, "quiet", False)
+        and bool(exec_cmd)
+    )
+    sudo_bin = "sudo" if sudo_runner is not None else shutil.which("sudo")
+    if can_prompt and sudo_bin:
+        if con.confirm("Re-run this command with sudo now?", default_yes=True, assume_yes=False, input_fn=input_fn):
+            full = [sudo_bin] + exec_cmd
+            if sudo_runner is not None:
+                return int(sudo_runner(full))
+            try:
+                return int(subprocess.run(full).returncode)
+            except OSError as exc:
+                con.error_box("Failed to run sudo.", str(exc), fix)
+                return EXIT_ERROR
+    return EXIT_PERMISSION
 
 
 def _make_console(args, stdout=None, stderr=None, stdin=None):
@@ -56,10 +138,16 @@ def _make_console(args, stdout=None, stderr=None, stdin=None):
 
 def _cmd_host_install(args, con, input_fn=None):
     # type: (argparse.Namespace, Console, Optional[Callable[[str], str]]) -> int
-    sudo_err = _require_sudo_for_live(args.root, args.dry_run, "remote-browser host install")
-    if sudo_err:
-        con.error_box(*sudo_err)
-        return EXIT_PERMISSION
+    perm_rc = _enforce_root_or_elevate(
+        args,
+        con,
+        cmd_hint="remote-browser host install",
+        why="Host setup installs Flatpak, TigerVNC, Openbox, PulseAudio, and systemd units under /etc/systemd/system.",
+        dry_run=args.dry_run,
+        input_fn=input_fn,
+    )
+    if perm_rc is not None:
+        return perm_rc
 
     con.banner(
         "Remote Browser v{} — Ubuntu Host Setup".format(__version__),
@@ -119,12 +207,17 @@ def _cmd_host_seat(args, con, input_fn=None):
     as_json = getattr(args, "json", False)
 
     if args.action in ("add", "remove", "restart", "reset-profile"):
-        sudo_err = _require_sudo_for_live(
-            args.root, False, "remote-browser host seat {} {}".format(args.action, args.seat_num or 1)
+        perm_rc = _enforce_root_or_elevate(
+            args,
+            con,
+            cmd_hint="remote-browser host seat {} {}".format(args.action, args.seat_num or 1),
+            why="Managing host seats starts/stops remote-browser@.service systemd units.",
+            supports_dry_run=False,
+            dry_run=False,
+            input_fn=input_fn,
         )
-        if sudo_err:
-            con.error_box(*sudo_err)
-            return EXIT_PERMISSION
+        if perm_rc is not None:
+            return perm_rc
 
     if args.action == "reset-profile" and args.seat_num is not None:
         if not con.confirm(
@@ -192,6 +285,18 @@ def _cmd_host_seat(args, con, input_fn=None):
 
 def _cmd_client_install(args, con, input_fn=None):
     # type: (argparse.Namespace, Console, Optional[Callable[[str], str]]) -> int
+    if is_live_linux_root(args.root) and not args.dry_run and not shutil.which("xtigervncviewer"):
+        perm_rc = _enforce_root_or_elevate(
+            args,
+            con,
+            cmd_hint="remote-browser client install --host {}".format(args.host),
+            why="tigervnc-viewer is not installed yet; installing it via apt-get requires administrator privileges.",
+            dry_run=args.dry_run,
+            input_fn=input_fn,
+        )
+        if perm_rc is not None:
+            return perm_rc
+
     con.banner(
         "Remote Browser v{} — Raspberry Pi Client Setup".format(__version__),
         "~585 kB tigervnc-viewer + 1-click remote-chromium launcher + isolated audio",
@@ -412,6 +517,24 @@ def _cmd_doctor(args, con):
 
 def _cmd_uninstall(args, con, input_fn=None):
     # type: (argparse.Namespace, Console, Optional[Callable[[str], str]]) -> int
+    effective_mode = args.mode
+    if effective_mode == "auto":
+        uname = args.user or os.environ.get("SUDO_USER") or os.environ.get("USER") or "user"
+        home = resolve_user_home(uname, root_dir=args.root)
+        effective_mode = "host" if os.path.isfile(os.path.join(home, ".config", "remote-browser", "host.json")) else "client"
+    needs_root = bool(effective_mode == "host" or args.remove_cli or args.purge_flatpak)
+    if needs_root:
+        perm_rc = _enforce_root_or_elevate(
+            args,
+            con,
+            cmd_hint="remote-browser uninstall --mode {}".format(effective_mode),
+            why="Uninstalling host services or removing /usr/local/bin/remote-browser requires administrator privileges.",
+            dry_run=args.dry_run,
+            input_fn=input_fn,
+        )
+        if perm_rc is not None:
+            return perm_rc
+
     destructive = bool(args.purge_flatpak or args.purge_profiles or args.purge_backups or args.remove_cli)
     if not args.dry_run:
         prompt = (
@@ -464,12 +587,16 @@ def _cmd_install_cli(args, con, input_fn=None, bundle_path=None):
         )
         return EXIT_USAGE
 
-    sudo_err = _require_sudo_for_live(
-        args.root, args.dry_run, "bash {} install-cli".format(os.path.basename(str(bundle)))
+    perm_rc = _enforce_root_or_elevate(
+        args,
+        con,
+        cmd_hint="bash {} install-cli".format(os.path.basename(str(bundle))),
+        why="Installing writes /usr/local/bin/remote-browser, menu launcher, and /etc/bash_completion.d/.",
+        dry_run=args.dry_run,
+        input_fn=input_fn,
     )
-    if sudo_err:
-        con.error_box(sudo_err[0], "Installing writes /usr/local/bin/remote-browser and /etc/bash_completion.d/.", sudo_err[2])
-        return EXIT_PERMISSION
+    if perm_rc is not None:
+        return perm_rc
 
     menu_desktop = render_menu_desktop_entry(__version__)
     preview = install_single_file(
@@ -1058,6 +1185,7 @@ def main(argv=None, stdout=None, stderr=None, stdin=None, input_fn=None):
 
     parser = build_parser()
     args = parser.parse_args(raw_argv)
+    args._raw_argv = list(raw_argv)
     con = _make_console(args, stdout=out_stream, stderr=err_stream, stdin=stdin)
 
     try:

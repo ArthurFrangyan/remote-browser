@@ -4,6 +4,14 @@ All notable changes to **Remote Browser (`remote-browser`)** are documented in t
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.1] - 2026-12-19
+
+### Improved
+- **Best-Practice `sudo` Permission UX (`cli.py`):**
+  - Added upfront permission guards to `uninstall` (host mode / `--remove-cli` / `--purge-flatpak`) and `client install` (when `tigervnc-viewer` needs APT install) in addition to `host install`, `host seat`, and `install-cli`.
+  - Prints exact flag-preserving `sudo ...` copy-paste fix commands + `-n` (`--dry-run`) preview tip on `stderr` with semantic exit code `3`.
+  - Offers a 1-keystroke `Re-run this command with sudo now? [Y/n]` prompt when run interactively on a TTY; stays 100% non-blocking when invoked by scripts (`-y`, `--json`, or non-TTY).
+
 ## [0.6.0] - 2026-12-19
 
 ### Added
