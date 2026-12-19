@@ -226,6 +226,8 @@ def install_host(
                     notes.append("Symlinked {} into {} for immediate desktop search.".format(app_id, local_apps_dir))
                 except OSError:
                     shutil.copy2(exported_desktop, local_desktop_link)
+            if live and shutil.which("update-desktop-database"):
+                run_cmd(["update-desktop-database", local_apps_dir], timeout=10)
 
         # Save host metadata (preserve original linger_preexisted if re-installing!)
         if os.path.isfile(host_conf_path):

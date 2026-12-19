@@ -2,9 +2,9 @@
 
 Standalone, 100% open-source installer and launcher that streams modern **Flatpak Chromium** from a 64-bit Ubuntu PC (`armath-pc`) to one or more older 32-bit Raspberry Pis (`armathpi`) with **smooth WebGL-safe visuals AND isolated per-Pi audio** — adding only **~585 kB** (`tigervnc-viewer`) on the Pi and leaving **native Chromium 78** and **legacy Google Chrome 77** 100% untouched.
 
-- **Single-File Release (`v0.3.0`, like `https-time-sync`):** Copy **ONE** self-contained file (`armath-remote-browser-v0.3.0.sh`, pure ASCII, pure LF) via USB or `scp` to either the Ubuntu Host OR any Raspberry Pi and run it directly with `bash`, `sh`, `python3`, or `./` — works on FAT32/exFAT USB drives without `chmod +x`, imports straight from memory (zero temp files, zero SD wear, SHA-256 verified), and installs itself as `/usr/local/bin/armath-remote-browser` with `install-cli`.
+- **Single-File Release (`v0.3.1`, like `https-time-sync`):** Copy **ONE** self-contained file (`armath-remote-browser-v0.3.1.sh`, pure ASCII, pure LF) via USB or `scp` to either the Ubuntu Host OR any Raspberry Pi and run it directly with `bash`, `sh`, `python3`, or `./` — works on FAT32/exFAT USB drives without `chmod +x`, imports straight from memory (zero temp files, zero SD wear, SHA-256 verified), and installs itself as `/usr/local/bin/armath-remote-browser` with `install-cli`.
 - **Zero `PYTHONPATH` / zero `pip`:** Runs on pure Python 3.6+ stdlib (`Ubuntu 18.04` Python `3.6.9`, `Raspbian 10` Python `3.7.3`) + POSIX/Bash.
-- **Best-Practice Terminal UX:** Run with no arguments on a TTY for a role-aware Host/Client guided control panel, or script cleanly with `--json`, `--yes` (`-y`), `-q`/`-v`, `--no-color`/`NO_COLOR`, automatic ASCII fallback on `LC_ALL=C`/`TERM=dumb`, Before→After config diffs, Problem/Why/Fix error cards, semantic exit codes (`0/1/2/3/130`), single-instance seat PID locking in `remote-chromium`, and `bash` tab completion for both `armath-remote-browser` and `remote-chromium`.
+- **Best-Practice Terminal UX:** Run `bash armath-remote-browser-v0.3.1.sh` (even **without `sudo`**!) for a looping role-aware Host/Client control panel with live installed status, smart defaults, and automatic `sudo` elevation when needed — or script cleanly with `--json`, `--yes` (`-y`), `-q`/`-v`, `--no-color`/`NO_COLOR`, automatic ASCII fallback, Before→After config diffs, Problem/Why/Fix error cards, semantic exit codes (`0/1/2/3/130`), single-instance seat PID locking + CRLF-safe non-executing `client.conf` parser in `remote-chromium`, and `bash` tab completion for both `armath-remote-browser` and `remote-chromium`.
 - **Smooth Visuals:** Smart `fast` (`1280x720` fullscreen, 2.25x faster video) vs. `crisp` (native `1080p`) modes, `chacha20-poly1305` SSH without double-compression, `Tight` L2/Q7 encoding, `--disable-smooth-scrolling` (zero rubbery scroll lag), borderless Openbox, clipboard copy/paste (`vncconfig`), auto-relaunch loop (no empty black screen!), and WebGL SwiftShader (`Tinkercad` & `Scratch 3` work!).
 - **Isolated Low-Latency Audio:** Each Pi seat gets a silent virtual PulseAudio sink (`armath_pi_1`, `armath_pi_2`, ...) on Ubuntu so sound NEVER blasts from the Ubuntu PC's speakers, pulled over the existing SSH key connection straight into the Pi's pre-installed ALSA `aplay` (**0 kB extra Pi packages**; optional `96 kbps` `--audio opus` mode for busy Wi-Fi).
 
@@ -12,7 +12,7 @@ Standalone, 100% open-source installer and launcher that streams modern **Flatpa
 
 ## Quick Start (Single-File Release — Recommended)
 
-Build the single file once (or grab it from `dist/v0.3.0/`):
+Build the single file once (or grab it from `dist/v0.3.1/`):
 ```bash
 python3 scripts/build.py
 ```
@@ -21,15 +21,15 @@ python3 scripts/build.py
 
 Copy **ONE** file to `armath-pc`:
 ```powershell
-scp apps\armath-remote-browser\dist\v0.3.0\armath-remote-browser-v0.3.0.sh armath@192.168.1.52:~/
+scp apps\armath-remote-browser\dist\v0.3.1\armath-remote-browser-v0.3.1.sh armath@192.168.1.52:~/
 ```
 
 On `armath-pc` (no `chmod +x` needed!):
 ```bash
-sudo bash armath-remote-browser-v0.3.0.sh install-cli
+sudo bash armath-remote-browser-v0.3.1.sh install-cli
 sudo armath-remote-browser host install --user armath --seats 1
 ```
-*(Or run directly without installing the CLI: `sudo bash armath-remote-browser-v0.3.0.sh host install --user armath --seats 1`. Want 2 or 3 Raspberry Pis to share the same Ubuntu PC simultaneously? Pass `--seats 3` or run `host seat add 2` later!)*
+*(Or open the looping menu without `sudo`: `bash armath-remote-browser-v0.3.1.sh`. Want 2 or 3 Raspberry Pis to share the same Ubuntu PC simultaneously? Pass `--seats 3` or run `host seat add 2` later!)*
 
 ---
 
@@ -37,12 +37,12 @@ sudo armath-remote-browser host install --user armath --seats 1
 
 Copy that **same ONE file** to `armathpi`:
 ```powershell
-scp apps\armath-remote-browser\dist\v0.3.0\armath-remote-browser-v0.3.0.sh pi@192.168.1.100:~/
+scp apps\armath-remote-browser\dist\v0.3.1\armath-remote-browser-v0.3.1.sh pi@192.168.1.100:~/
 ```
 
 On `armathpi`:
 ```bash
-sudo bash armath-remote-browser-v0.3.0.sh install-cli
+sudo bash armath-remote-browser-v0.3.1.sh install-cli
 armath-remote-browser client install --host armath@armath-pc.local --fallback-ip 192.168.1.52 --seat 1
 ```
 

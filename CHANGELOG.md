@@ -4,6 +4,14 @@ All notable changes to **Armath Remote Modern Browser (`armath-remote-browser`)*
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.1] - 2026-12-19
+
+### Improved (Adopted Best Practices From `https-time-sync`)
+- **Looping Interactive Control Panel With Live Status & Smart Default (`tui.py`, `cli.py`):** The Host/Client menu now loops cleanly with `"Press Enter to return to the menu..."` and `[0] Exit`, displays live installed CLI version status on every turn, and auto-selects the smartest default (`install-cli` when running from an uninstalled/newer bundle, `doctor` once up to date).
+- **Automatic `sudo` Elevation Inside Menu (`cli.py`):** Open `bash armath-remote-browser-v0.3.1.sh` without `sudo`; read-only checks (`doctor`, `host seat list`, `client config`) run unprivileged while privileged actions (`host install`, `host uninstall`, `install-cli`) automatically elevate via `sudo`.
+- **Safe `KEY=VALUE` Config Parser in `remote-chromium` (`templates.py`):** Replaced `. "$CONF_FILE"` shell sourcing with a CRLF-safe, whitelisted `load_client_conf()` parser that never executes arbitrary shell code even if `client.conf` is edited on Windows.
+- **Clean Systemd & Desktop Database Refresh (`host_setup.py`, `client_setup.py`, `uninstall.py`):** Runs `systemctl reset-failed` after `daemon-reload` on host uninstall and refreshes `update-desktop-database` on `.desktop` install/uninstall.
+
 ## [0.3.0] - 2026-12-19
 
 ### Added

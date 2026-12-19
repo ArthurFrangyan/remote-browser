@@ -12,7 +12,7 @@ SRC_DIR = os.path.join(REPO_ROOT, "src")
 if SRC_DIR not in sys.path:
     sys.path.insert(0, SRC_DIR)
 
-from armath_remote_browser.cli import main
+from armath_remote_browser.cli import _installed_cli_status, _run_menu_subcommand, main
 from armath_remote_browser.client_setup import install_client
 from armath_remote_browser.host_setup import install_host
 from armath_remote_browser.templates import render_remote_chromium_launcher
@@ -188,6 +188,59 @@ class TestTerminalUX(unittest.TestCase):
         rc_int = main(["--no-color"], stdout=io.StringIO(), stderr=err_buf, input_fn=_raise_ctrl_c)
         self.assertEqual(rc_int, EXIT_INTERRUPTED)
         self.assertIn("Ctrl+C", err_buf.getvalue())
+
+    def test_looping_menu_smart_default_and_auto_sudo_elevation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertTrue(install_host(host_user="armath", seats=1, root_dir=tmp)["ok"])
+
+            st0, lbl0, rec0 = _installed_cli_status(tmp)
+            self.assertEqual(st0, "Not installed")
+            self.assertTrue(rec0)
+            self.assertIn("recommended", lbl0)
+
+            # Looping menu: bare Enter selects smart default [1] (Doctor), pause, then 0 exits
+            prompts = []
+            answers = iter(["", "", "0"])
+
+            def fake_input(prompt):
+                prompts.append(prompt)
+                return next(answers)
+
+            out = io.StringIO()
+            rc = main(["--no-color", "--root", tmp], stdout=out, stderr=io.StringIO(), input_fn=fake_input)
+            self.assertEqual(rc, EXIT_OK)
+            self.assertTrue(any("[1]" in p for p in prompts), prompts)
+            self.assertTrue(any("return to the menu" in p for p in prompts), prompts)
+            self.assertGreaterEqual(out.getvalue().count("Terminal Control Panel"), 2)
+
+            # Auto-sudo elevation triggers ONLY for privileged commands, NEVER for read-only ones
+            sudo_calls = []
+            con = Console(color_mode="never", stdout=io.StringIO(), stderr=io.StringIO())
+            rc_ro = _run_menu_subcommand(
+                ["doctor", "--mode", "host", "--user", "armath", "--root", tmp, "--no-color"],
+                needs_root=False,
+                root_dir=tmp,
+                con=con,
+                sudo_runner=lambda cmd: sudo_calls.append(cmd) or 0,
+                force_non_root=True,
+            )
+            self.assertEqual(rc_ro, EXIT_OK)
+            self.assertEqual(sudo_calls, [])
+
+            rc_priv = _run_menu_subcommand(
+                ["host", "install", "--no-color"],
+                needs_root=True,
+                root_dir=tmp,
+                con=con,
+                sudo_runner=lambda cmd: sudo_calls.append(cmd) or 0,
+                force_non_root=True,
+                bundle_path="/tmp/armath-remote-browser.sh",
+            )
+            self.assertEqual(rc_priv, EXIT_OK)
+            self.assertEqual(len(sudo_calls), 1)
+            self.assertEqual(sudo_calls[0][0], "sudo")
+            self.assertIn("/tmp/armath-remote-browser.sh", sudo_calls[0])
+            self.assertIn("install", sudo_calls[0])
 
 
 if __name__ == "__main__":

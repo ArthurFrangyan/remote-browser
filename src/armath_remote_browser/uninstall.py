@@ -157,9 +157,15 @@ def run_uninstall(
                 if "Managed by armath-remote-browser" in txt:
                     _rm(vnc_xstartup)
 
-        # Reload systemd AFTER removing /etc/systemd/system/armath-browser@.service so no ghost unit stays cached!
+        # Reload systemd & clear any failed unit state AFTER removing /etc/systemd/system/armath-browser@.service
         if live and not dry_run:
             run_cmd(["systemctl", "daemon-reload"], timeout=20)
+            for seat in seats:
+                run_cmd(["systemctl", "reset-failed", "armath-browser@{}.service".format(seat)], timeout=10)
+            run_cmd(["systemctl", "reset-failed"], timeout=10)
+            local_apps_dir = os.path.join(home, ".local", "share", "applications")
+            if os.path.isdir(local_apps_dir) and shutil.which("update-desktop-database"):
+                run_cmd(["update-desktop-database", local_apps_dir], timeout=10)
 
         if purge_profiles or purge_flatpak:
             prof_glob = os.path.join(home, ".var", "app", app_id, "config", "chromium-pi-*")
@@ -208,6 +214,10 @@ def run_uninstall(
 
         _rm(cfg_dir)
         _rm(os.path.join(home, ".cache", "armath-remote-browser"))
+        if live and not dry_run:
+            local_apps_dir = os.path.join(home, ".local", "share", "applications")
+            if os.path.isdir(local_apps_dir) and shutil.which("update-desktop-database"):
+                run_cmd(["update-desktop-database", local_apps_dir], timeout=10)
         notes.append("Native Raspberry Pi Chromium 78 and SSH keys (~/.ssh) were NEVER modified or removed.")
 
     if remove_cli:

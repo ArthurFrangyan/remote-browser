@@ -76,6 +76,10 @@ class TestTemplatesAndFlags(unittest.TestCase):
         # mDNS primary + fallback IP + friendly GUI error via zenity
         self.assertIn("FALLBACK_IP", launcher)
         self.assertIn("zenity --error", launcher)
+        # Safe KEY=VALUE config parser (never sources arbitrary shell code from client.conf!)
+        self.assertIn("load_client_conf()", launcher)
+        self.assertNotIn('. "$CONF_FILE"', launcher)
+        self.assertIn("${line%$'\\r'}", launcher)
 
     def test_desktop_entry_points_to_launcher(self):
         desktop = render_pi_desktop_entry()

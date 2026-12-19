@@ -162,10 +162,48 @@ if [ -n "${NO_COLOR:-}" ] || [ "${TERM:-}" = "dumb" ] || [ ! -t 2 ]; then
   USE_COLOR="0"
 fi
 
-if [ -f "$CONF_FILE" ]; then
-  # shellcheck disable=SC1090
-  . "$CONF_FILE"
-fi
+# Parse KEY=VALUE client.conf safely without sourcing/executing arbitrary shell code (CRLF-safe)
+load_client_conf() {
+  local cfg="$1" line key val
+  [ -r "$cfg" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%$'\r'}"
+    line="${line#"${line%%[![:space:]]*}"}"
+    line="${line%"${line##*[![:space:]]}"}"
+    case "$line" in
+      ""|\#*) continue ;;
+      *=*) ;;
+      *) continue ;;
+    esac
+    key="${line%%=*}"
+    val="${line#*=}"
+    key="${key%"${key##*[![:space:]]}"}"
+    val="${val#"${val%%[![:space:]]*}"}"
+    if [ "${#val}" -ge 2 ]; then
+      case "$val" in
+        \"*\") val="${val#\"}"; val="${val%\"}" ;;
+        \'*\') val="${val#\'}"; val="${val%\'}" ;;
+        *) val="${val%%#*}"; val="${val%"${val##*[![:space:]]}"}" ;;
+      esac
+    else
+      val="${val%%#*}"
+      val="${val%"${val##*[![:space:]]}"}"
+    fi
+    case "$key" in
+      HOST_USER) HOST_USER="$val" ;;
+      PRIMARY_HOST) PRIMARY_HOST="$val" ;;
+      FALLBACK_IP) FALLBACK_IP="$val" ;;
+      SEAT) SEAT="$val" ;;
+      PROFILE) PROFILE="$val" ;;
+      AUDIO_MODE) AUDIO_MODE="$val" ;;
+      QUALITY_LEVEL) QUALITY_LEVEL="$val" ;;
+      COMPRESS_LEVEL) COMPRESS_LEVEL="$val" ;;
+      FULLSCREEN) FULLSCREEN="$val" ;;
+      PASSWD_FILE) PASSWD_FILE="${val/\$HOME/$HOME}" ;;
+    esac
+  done < "$cfg"
+}
+load_client_conf "$CONF_FILE"
 
 while [ $# -gt 0 ]; do
   case "$1" in

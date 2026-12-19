@@ -3,6 +3,8 @@
 import argparse
 import json
 import os
+import shutil
+import subprocess
 import sys
 from typing import Callable, List, Optional, Tuple
 
@@ -10,7 +12,7 @@ from . import BUNDLE_PATH, __version__
 from .client_setup import install_client, read_client_config, update_client_config
 from .doctor import run_doctor
 from .host_setup import install_host, manage_host_seats
-from .selfinstall import install_single_file
+from .selfinstall import inspect_installed, install_single_file, version_tuple
 from .sysutils import detect_arch, is_live_linux_root, resolve_user_home
 from .tui import (
     EXIT_ERROR,
@@ -448,14 +450,6 @@ def _cmd_uninstall(args, con, input_fn=None):
     return EXIT_OK
 
 
-def _bundle_not_installed(root_dir):
-    # type: (str) -> bool
-    if not BUNDLE_PATH:
-        return False
-    target = os.path.join(root_dir, "usr", "local", "bin", "armath-remote-browser")
-    return os.path.realpath(str(BUNDLE_PATH)) != os.path.realpath(target)
-
-
 def _cmd_install_cli(args, con, input_fn=None, bundle_path=None):
     # type: (argparse.Namespace, Console, Optional[Callable[[str], str]], Optional[str]) -> int
     bundle = bundle_path or BUNDLE_PATH
@@ -553,16 +547,96 @@ def _cmd_install_cli(args, con, input_fn=None, bundle_path=None):
     return EXIT_OK
 
 
-def _interactive_menu(args, con, input_fn=None):
-    # type: (argparse.Namespace, Console, Optional[Callable[[str], str]]) -> int
-    uname = os.environ.get("SUDO_USER") or os.environ.get("USER") or "pi"
-    home = resolve_user_home(uname, root_dir=args.root)
-    cfg_dir = os.path.join(home, ".config", "armath-remote-browser")
-    is_host = os.path.isfile(os.path.join(cfg_dir, "host.json")) or (
-        not os.path.isfile(os.path.join(cfg_dir, "client.conf")) and detect_arch() in ("x86_64", "amd64")
+def _installed_cli_status(root_dir):
+    # type: (str) -> Tuple[str, str, bool]
+    """Return (status_line, install_menu_label, recommend_install) based on /usr/local/bin state."""
+    info = inspect_installed("armath-remote-browser", "armath_remote_browser", root_dir=root_dir)
+    layout = str(info.get("layout", "none"))
+    old_ver = str(info.get("version", ""))
+    if layout == "none":
+        return (
+            "Not installed",
+            "Install `armath-remote-browser` v{} system command (recommended)".format(__version__),
+            True,
+        )
+    if layout == "legacy":
+        return (
+            "Installed (legacy /opt -> v{} available)".format(__version__),
+            "Migrate /opt -> single-file v{} (recommended)".format(__version__),
+            True,
+        )
+    if layout == "single-file":
+        cmp_old, cmp_new = version_tuple(old_ver), version_tuple(__version__)
+        if cmp_new > cmp_old:
+            return (
+                "Installed v{} (v{} available)".format(old_ver, __version__),
+                "Update v{} -> v{} (recommended)".format(old_ver, __version__),
+                True,
+            )
+        if cmp_new == cmp_old:
+            return (
+                "Installed & up to date (v{})".format(__version__),
+                "Reinstall / Repair system command (v{})".format(__version__),
+                False,
+            )
+        return (
+            "Installed v{} (newer than this v{})".format(old_ver, __version__),
+            "Install this v{} (downgrade)".format(__version__),
+            False,
+        )
+    return (
+        "Other file at /usr/local/bin/armath-remote-browser",
+        "Replace with single-file v{}".format(__version__),
+        False,
     )
-    role_label = "Ubuntu 64-bit Host" if is_host else "Raspberry Pi Thin Client"
 
+
+def _needs_sudo_elevation(root_dir, needs_root, force_non_root=False):
+    # type: (str, bool, bool) -> bool
+    if not needs_root:
+        return False
+    if force_non_root:
+        return True
+    if not is_live_linux_root(root_dir):
+        return False
+    return hasattr(os, "geteuid") and os.geteuid() != 0
+
+
+def _run_menu_subcommand(
+    sub_argv,
+    needs_root,
+    root_dir,
+    con,
+    input_fn=None,
+    sudo_runner=None,
+    force_non_root=False,
+    bundle_path=None,
+):
+    # type: (List[str], bool, str, Console, Optional[Callable[[str], str]], Optional[Callable[[List[str]], int]], bool, Optional[str]) -> int
+    """Run a menu subcommand in-process, or auto-elevate via sudo only when root is needed."""
+    if _needs_sudo_elevation(root_dir, needs_root, force_non_root=force_non_root):
+        entry = str(bundle_path or BUNDLE_PATH or os.path.realpath(sys.argv[0]))
+        sudo_bin = shutil.which("sudo") if sudo_runner is None else "sudo"
+        if not sudo_bin:
+            con.error_box(
+                "Administrator privileges required (sudo not found).",
+                "This action modifies files under /etc or /usr/local.",
+                "Run as root: python3 -B {} {}".format(entry, " ".join(sub_argv)),
+            )
+            return EXIT_PERMISSION
+        cmd = [sudo_bin, sys.executable, "-B", entry] + sub_argv
+        if sudo_runner is not None:
+            return int(sudo_runner(cmd))
+        try:
+            return int(subprocess.run(cmd).returncode)
+        except OSError as exc:
+            con.error_box("Failed to run sudo.", str(exc), "sudo " + " ".join(cmd[1:]))
+            return EXIT_ERROR
+    return main(sub_argv, stdout=con.stdout, stderr=con.stderr, stdin=con.stdin, input_fn=input_fn)
+
+
+def _interactive_menu(args, con, input_fn=None, sudo_runner=None, bundle_path=None):
+    # type: (argparse.Namespace, Console, Optional[Callable[[str], str]], Optional[Callable[[List[str]], int]], Optional[str]) -> int
     extra = []  # type: List[str]
     if getattr(args, "no_color", False):
         extra.append("--no-color")
@@ -573,79 +647,168 @@ def _interactive_menu(args, con, input_fn=None):
     if getattr(args, "verbose", False):
         extra.append("--verbose")
 
-    con.banner(
-        "Armath Remote Browser v{} — Terminal Control Panel".format(__version__),
-        "Detected role: {}  |  Zero-dependency Python 3.6+ CLI".format(role_label),
-    )
+    active_bundle = bundle_path if bundle_path is not None else BUNDLE_PATH
 
-    if is_host:
-        choice = con.menu_prompt(
-            "Host Actions",
-            [
+    while True:
+        uname = os.environ.get("SUDO_USER") or os.environ.get("USER") or "pi"
+        home = resolve_user_home(uname, root_dir=args.root)
+        cfg_dir = os.path.join(home, ".config", "armath-remote-browser")
+        is_host = os.path.isfile(os.path.join(cfg_dir, "host.json")) or (
+            not os.path.isfile(os.path.join(cfg_dir, "client.conf")) and detect_arch() in ("x86_64", "amd64")
+        )
+        role_label = "Ubuntu 64-bit Host" if is_host else "Raspberry Pi Thin Client"
+        cli_status, install_label, recommend_install = _installed_cli_status(args.root)
+
+        con.banner(
+            "Armath Remote Browser v{} — Terminal Control Panel".format(__version__),
+            "Role: {} | CLI: {}".format(role_label, cli_status),
+        )
+
+        if is_host:
+            options = [
                 ("1", "Run Health Doctor (read-only: systemd, VNC, audio sink, Chrome 77)"),
                 ("2", "List virtual Pi seats (:1..:8)"),
                 ("3", "Install / Repair Ubuntu Host (Flatpak Chromium + TigerVNC + Audio)"),
                 ("4", "Uninstall cleanly (restores original baseline)"),
-                ("5", "Print Bash tab-completion script"),
             ]
-            + (
-                [("6", "Install this single file as the `armath-remote-browser` system command")]
-                if _bundle_not_installed(args.root)
-                else []
-            ),
-            input_fn=input_fn,
-        )
-        if choice == "q":
-            return EXIT_OK
-        if choice == "1":
-            return main(["doctor", "--mode", "host", "--root", args.root] + extra)
-        if choice == "2":
-            return main(["host", "seat", "list", "--root", args.root] + extra)
-        if choice == "3":
-            return main(["host", "install", "--root", args.root] + extra)
-        if choice == "4":
-            return main(["uninstall", "--mode", "host", "--root", args.root] + extra)
-        if choice == "5":
-            con.stdout.write(bash_completion_script())  # type: ignore
-            return EXIT_OK
-        if choice == "6":
-            return main(["install-cli", "--root", args.root] + extra)
-        return EXIT_OK
+            if active_bundle:
+                options.append(("5", install_label))
+                options.append(("6", "Print Bash tab-completion script"))
+                default_choice = "5" if recommend_install else "1"
+            else:
+                options.append(("5", "Print Bash tab-completion script"))
+                default_choice = "1"
 
-    choice = con.menu_prompt(
-        "Client Actions",
-        [
-            ("1", "Run Health Doctor (read-only: host reachability, SSH, VNC, audio, Chromium 78)"),
-            ("2", "View current Raspberry Pi client settings (profile, audio, seat)"),
-            ("3", "Switch visual profile to crisp (1080p) or fast (720p)"),
-            ("4", "Uninstall cleanly (restores original baseline)"),
-            ("5", "Print Bash tab-completion script"),
-        ]
-        + (
-            [("6", "Install this single file as the `armath-remote-browser` system command")]
-            if _bundle_not_installed(args.root)
-            else []
-        ),
-        input_fn=input_fn,
-    )
-    if choice == "q":
-        return EXIT_OK
-    if choice == "1":
-        return main(["doctor", "--mode", "client", "--root", args.root] + extra)
-    if choice == "2":
-        return main(["client", "config", "--root", args.root] + extra)
-    if choice == "3":
-        _, cur = read_client_config(root_dir=args.root)
-        next_prof = "crisp" if cur.get("PROFILE", "fast") == "fast" else "fast"
-        return main(["client", "config", "--profile", next_prof, "--root", args.root] + extra)
-    if choice == "4":
-        return main(["uninstall", "--mode", "client", "--root", args.root] + extra)
-    if choice == "5":
-        con.stdout.write(bash_completion_script())  # type: ignore
-        return EXIT_OK
-    if choice == "6":
-        return main(["install-cli", "--root", args.root] + extra)
-    return EXIT_OK
+            choice = con.menu_prompt("Host Actions", options, default_choice=default_choice, input_fn=input_fn)
+            if choice == "q":
+                return EXIT_OK
+            if choice == "1":
+                _run_menu_subcommand(
+                    ["doctor", "--mode", "host", "--root", args.root] + extra,
+                    needs_root=False,
+                    root_dir=args.root,
+                    con=con,
+                    input_fn=input_fn,
+                    sudo_runner=sudo_runner,
+                    bundle_path=active_bundle,
+                )
+            elif choice == "2":
+                _run_menu_subcommand(
+                    ["host", "seat", "list", "--root", args.root] + extra,
+                    needs_root=False,
+                    root_dir=args.root,
+                    con=con,
+                    input_fn=input_fn,
+                    sudo_runner=sudo_runner,
+                    bundle_path=active_bundle,
+                )
+            elif choice == "3":
+                _run_menu_subcommand(
+                    ["host", "install", "--root", args.root] + extra,
+                    needs_root=True,
+                    root_dir=args.root,
+                    con=con,
+                    input_fn=input_fn,
+                    sudo_runner=sudo_runner,
+                    bundle_path=active_bundle,
+                )
+            elif choice == "4":
+                _run_menu_subcommand(
+                    ["uninstall", "--mode", "host", "--root", args.root] + extra,
+                    needs_root=True,
+                    root_dir=args.root,
+                    con=con,
+                    input_fn=input_fn,
+                    sudo_runner=sudo_runner,
+                    bundle_path=active_bundle,
+                )
+            elif active_bundle and choice == "5":
+                _run_menu_subcommand(
+                    ["install-cli", "--root", args.root] + extra,
+                    needs_root=True,
+                    root_dir=args.root,
+                    con=con,
+                    input_fn=input_fn,
+                    sudo_runner=sudo_runner,
+                    bundle_path=active_bundle,
+                )
+            elif (active_bundle and choice == "6") or (not active_bundle and choice == "5"):
+                con.stdout.write(bash_completion_script())  # type: ignore
+        else:
+            options = [
+                ("1", "Run Health Doctor (read-only: host reachability, SSH, VNC, audio, Chromium 78)"),
+                ("2", "View current Raspberry Pi client settings (profile, audio, seat)"),
+                ("3", "Switch visual profile to crisp (1080p) or fast (720p)"),
+                ("4", "Uninstall cleanly (restores original baseline)"),
+            ]
+            if active_bundle:
+                options.append(("5", install_label))
+                options.append(("6", "Print Bash tab-completion script"))
+                default_choice = "5" if recommend_install else "1"
+            else:
+                options.append(("5", "Print Bash tab-completion script"))
+                default_choice = "1"
+
+            choice = con.menu_prompt("Client Actions", options, default_choice=default_choice, input_fn=input_fn)
+            if choice == "q":
+                return EXIT_OK
+            if choice == "1":
+                _run_menu_subcommand(
+                    ["doctor", "--mode", "client", "--root", args.root] + extra,
+                    needs_root=False,
+                    root_dir=args.root,
+                    con=con,
+                    input_fn=input_fn,
+                    sudo_runner=sudo_runner,
+                    bundle_path=active_bundle,
+                )
+            elif choice == "2":
+                _run_menu_subcommand(
+                    ["client", "config", "--root", args.root] + extra,
+                    needs_root=False,
+                    root_dir=args.root,
+                    con=con,
+                    input_fn=input_fn,
+                    sudo_runner=sudo_runner,
+                    bundle_path=active_bundle,
+                )
+            elif choice == "3":
+                _, cur = read_client_config(root_dir=args.root)
+                next_prof = "crisp" if cur.get("PROFILE", "fast") == "fast" else "fast"
+                _run_menu_subcommand(
+                    ["client", "config", "--profile", next_prof, "--root", args.root] + extra,
+                    needs_root=False,
+                    root_dir=args.root,
+                    con=con,
+                    input_fn=input_fn,
+                    sudo_runner=sudo_runner,
+                    bundle_path=active_bundle,
+                )
+            elif choice == "4":
+                _run_menu_subcommand(
+                    ["uninstall", "--mode", "client", "--root", args.root] + extra,
+                    needs_root=False,
+                    root_dir=args.root,
+                    con=con,
+                    input_fn=input_fn,
+                    sudo_runner=sudo_runner,
+                    bundle_path=active_bundle,
+                )
+            elif active_bundle and choice == "5":
+                _run_menu_subcommand(
+                    ["install-cli", "--root", args.root] + extra,
+                    needs_root=True,
+                    root_dir=args.root,
+                    con=con,
+                    input_fn=input_fn,
+                    sudo_runner=sudo_runner,
+                    bundle_path=active_bundle,
+                )
+            elif (active_bundle and choice == "6") or (not active_bundle and choice == "5"):
+                con.stdout.write(bash_completion_script())  # type: ignore
+
+        if not con.pause(input_fn=input_fn):
+            return EXIT_OK
 
 
 def build_parser():
