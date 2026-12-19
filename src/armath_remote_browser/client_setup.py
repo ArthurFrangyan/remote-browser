@@ -3,6 +3,7 @@
 import os
 import shutil
 import subprocess
+import sys
 from typing import Dict, List, Optional, Tuple
 
 from .baseline import capture_once_baseline
@@ -32,8 +33,8 @@ def parse_user_at_host(spec):
     return "armath", clean
 
 
-def _ensure_ssh_key_and_trust(client_home, host_user, primary_host, fallback_ip, sync_vnc_passwd, dry_run):
-    # type: (str, str, str, str, bool, bool) -> List[str]
+def _ensure_ssh_key_and_trust(client_home, host_user, primary_host, fallback_ip, sync_vnc_passwd, dry_run, non_interactive=False):
+    # type: (str, str, str, str, bool, bool, bool) -> List[str]
     notes = []  # type: List[str]
     ssh_dir = os.path.join(client_home, ".ssh")
     ed25519_key = os.path.join(ssh_dir, "id_ed25519")
@@ -92,7 +93,8 @@ def _ensure_ssh_key_and_trust(client_home, host_user, primary_host, fallback_ip,
             break
     if not active_host:
         target_for_copy = primary_host or fallback_ip
-        if target_for_copy and shutil.which("ssh-copy-id"):
+        can_prompt = (not non_interactive) and hasattr(sys.stdin, "isatty") and sys.stdin.isatty()
+        if target_for_copy and shutil.which("ssh-copy-id") and can_prompt:
             print("Installing SSH key onto {}@{} (enter the Ubuntu PC password once):".format(host_user, target_for_copy))
             proc = subprocess.run(["ssh-copy-id", "-i", key_path + ".pub", "{}@{}".format(host_user, target_for_copy)])
             if proc.returncode == 0:
@@ -100,6 +102,8 @@ def _ensure_ssh_key_and_trust(client_home, host_user, primary_host, fallback_ip,
                 notes.append("Copied SSH key to {}@{} cleanly.".format(host_user, target_for_copy))
             else:
                 notes.append("Note: ssh-copy-id did not complete now — run `ssh-copy-id {}@{}` when the Ubuntu PC is online.".format(host_user, target_for_copy))
+        elif target_for_copy:
+            notes.append("Non-interactive mode: skipped password prompt for ssh-copy-id (run `ssh-copy-id {}@{}` once if key auth is not yet enabled).".format(host_user, target_for_copy))
 
     if sync_vnc_passwd and active_host:
         dest_passwd = os.path.join(client_home, ".config", "armath-remote-browser", "passwd")
@@ -130,8 +134,9 @@ def install_client(
     client_user=None,
     root_dir="/",
     dry_run=False,
+    non_interactive=False,
 ):
-    # type: (str, str, int, str, str, int, int, bool, bool, Optional[str], str, bool) -> Dict[str, object]
+    # type: (str, str, int, str, str, int, int, bool, bool, Optional[str], str, bool, bool) -> Dict[str, object]
     """Configure a Raspberry Pi thin client (~585 kB tigervnc-viewer + 1-click smooth audio/visual launcher)."""
     if profile not in ("fast", "crisp"):
         return {"ok": False, "error": "Profile must be 'fast' or 'crisp'."}
@@ -257,6 +262,7 @@ def install_client(
                 fallback_ip=fallback_ip,
                 sync_vnc_passwd=sync_vnc_passwd,
                 dry_run=dry_run,
+                non_interactive=non_interactive,
             )
         )
 

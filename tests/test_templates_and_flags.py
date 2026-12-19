@@ -84,6 +84,10 @@ class TestTemplatesAndFlags(unittest.TestCase):
     def test_desktop_entry_points_to_launcher(self):
         desktop = render_pi_desktop_entry()
         self.assertIn("Name=Modern Chromium (Remote)", desktop)
+        self.assertIn("Name[ru]=", desktop)
+        self.assertIn("Name[hy]=", desktop)
+        self.assertIn("Comment[ru]=", desktop)
+        self.assertIn("Comment[hy]=", desktop)
         self.assertIn("Exec=/usr/local/bin/remote-chromium %U", desktop)
 
 

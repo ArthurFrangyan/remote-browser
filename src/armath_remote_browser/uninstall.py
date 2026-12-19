@@ -222,9 +222,14 @@ def run_uninstall(
 
     if remove_cli:
         _rm(os.path.join(root_dir, "usr", "local", "bin", "armath-remote-browser"))
+        _rm(os.path.join(root_dir, "usr", "local", "share", "applications", "armath-remote-browser.desktop"))
         _rm(os.path.join(root_dir, "opt", "armath-remote-browser"))
         _rm(os.path.join(root_dir, "etc", "bash_completion.d", "armath-remote-browser"))
-        notes.append("Removed installed CLI (/usr/local/bin/armath-remote-browser, /opt/armath-remote-browser & bash completion).")
+        if live and not dry_run and shutil.which("update-desktop-database"):
+            sys_apps = os.path.join(root_dir, "usr", "local", "share", "applications")
+            if os.path.isdir(sys_apps):
+                run_cmd(["update-desktop-database", sys_apps], timeout=10)
+        notes.append("Removed installed CLI, Applications Menu launcher, and bash completion.")
 
     return {
         "ok": True,

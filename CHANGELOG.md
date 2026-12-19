@@ -4,6 +4,17 @@ All notable changes to **Armath Remote Modern Browser (`armath-remote-browser`)*
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-19
+
+### Added
+- **Trilingual Double-Click `.desktop` GUI App (`i18n.py`, `gui.py`, `scripts/build.py`, `templates.py`):**
+  - `scripts/build.py` now outputs both `dist/v0.4.0/armath-remote-browser-v0.4.0.sh` (CLI) and `dist/v0.4.0/Armath-Remote-Browser-v0.4.0.desktop` (single-file double-click GUI app, Raspbian 10 `pcmanfm` BFS-compatible, SHA-256 verified in-memory loader — same file works on Ubuntu Host AND Raspberry Pi Client!).
+  - Full **English (default), Russian (`RU`), and Armenian (`HY`)** support in all `.desktop` files (`Armath-Remote-Browser-v0.4.0.desktop`, Applications Menu launcher, AND the Pi's `Modern-Chromium-Remote.desktop` icon!) plus a 1-click live `EN | RU | HY` switcher in the GUI header.
+  - Native GTK3 GUI with automatic Tkinter fallback, passwordless `sudo -n` before `pkexec`, role-aware Host/Client panels, and collapsible Technical Details log.
+- **`git`-Standard, Automation-First English CLI (`cli.py`, `host_setup.py`, `client_setup.py`, `tui.py`):**
+  - Added `help [command]`, `gui [--lang en|ru|hy]`, standard `-n` short alias for `--dry-run`, and concise `git`-style `Did you mean:` suggestions on command typos (exit `2`).
+  - Hardened non-interactive script execution: `host install` accepts `ARMATH_VNC_PASSWORD` or `--vnc-password-file` and refuses to hang on `getpass` when stdin is not a TTY; `client install` never hangs on interactive `ssh-copy-id` prompts when run non-interactively / with `-y`.
+
 ## [0.3.1] - 2026-12-19
 
 ### Improved (Adopted Best Practices From `https-time-sync`)

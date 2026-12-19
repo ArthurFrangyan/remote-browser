@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from typing import Dict, List, Optional
 
 from .baseline import capture_once_baseline
@@ -67,7 +68,17 @@ def _ensure_vnc_password(host_user, host_home, vnc_password_file=None, dry_run=F
     if vnc_password_file and os.path.isfile(vnc_password_file):
         with open(vnc_password_file, "r", encoding="utf-8") as fh:
             secret = fh.read().strip()
+        if len(secret) < 6:
+            raise RuntimeError("VNC password in {} must be at least 6 characters.".format(vnc_password_file))
+    elif os.environ.get("ARMATH_VNC_PASSWORD", "").strip():
+        secret = os.environ.get("ARMATH_VNC_PASSWORD", "").strip()
+        if len(secret) < 6:
+            raise RuntimeError("ARMATH_VNC_PASSWORD must be at least 6 characters.")
     else:
+        if not (hasattr(sys.stdin, "isatty") and sys.stdin.isatty()):
+            raise RuntimeError(
+                "No interactive terminal for VNC password prompt. Pass --vnc-password-file <path> or set ARMATH_VNC_PASSWORD."
+            )
         secret = ""
         while len(secret) < 6:
             p1 = getpass.getpass("Create VNC password for Raspberry Pi clients (min 6 chars): ")

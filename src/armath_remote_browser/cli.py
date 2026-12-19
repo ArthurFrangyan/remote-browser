@@ -1,6 +1,7 @@
 """Best-practice POSIX/TUI CLI for armath-remote-browser (Python 3.6+ stdlib, zero PYTHONPATH)."""
 
 import argparse
+import difflib
 import json
 import os
 import shutil
@@ -12,6 +13,7 @@ from . import BUNDLE_PATH, __version__
 from .client_setup import install_client, read_client_config, update_client_config
 from .doctor import run_doctor
 from .host_setup import install_host, manage_host_seats
+from .i18n import render_menu_desktop_entry
 from .selfinstall import inspect_installed, install_single_file, version_tuple
 from .sysutils import detect_arch, is_live_linux_root, resolve_user_home
 from .tui import (
@@ -229,6 +231,7 @@ def _cmd_client_install(args, con, input_fn=None):
         client_user=args.user,
         root_dir=args.root,
         dry_run=args.dry_run,
+        non_interactive=bool(getattr(args, "yes", False) or (not con.interactive and input_fn is None)),
     )
     if not res.get("ok"):
         con.error_box(
@@ -468,6 +471,7 @@ def _cmd_install_cli(args, con, input_fn=None, bundle_path=None):
         con.error_box(sudo_err[0], "Installing writes /usr/local/bin/armath-remote-browser and /etc/bash_completion.d/.", sudo_err[2])
         return EXIT_PERMISSION
 
+    menu_desktop = render_menu_desktop_entry(__version__)
     preview = install_single_file(
         "armath-remote-browser",
         "armath_remote_browser",
@@ -475,6 +479,7 @@ def _cmd_install_cli(args, con, input_fn=None, bundle_path=None):
         bash_completion_script(),
         root_dir=args.root,
         dry_run=True,
+        desktop_entry_text=menu_desktop,
     )
     if not preview.get("ok"):
         con.error_box(str(preview.get("error")), fix="Copy the original armath-remote-browser-v*.sh release file again.")
@@ -531,6 +536,7 @@ def _cmd_install_cli(args, con, input_fn=None, bundle_path=None):
         bash_completion_script(),
         root_dir=args.root,
         dry_run=False,
+        desktop_entry_text=menu_desktop,
     )
     con.write_out("")
     if res["action"] == "unchanged":
@@ -811,6 +817,47 @@ def _interactive_menu(args, con, input_fn=None, sudo_runner=None, bundle_path=No
             return EXIT_OK
 
 
+KNOWN_COMMANDS = (
+    "host",
+    "client",
+    "doctor",
+    "status",
+    "install-cli",
+    "uninstall",
+    "gui",
+    "help",
+    "completion",
+)
+
+
+def _check_unknown_command(argv, stderr_stream):
+    # type: (List[str], object) -> Optional[int]
+    """Git-style concise typo suggestion when the first positional command is unrecognized."""
+    i = 0
+    while i < len(argv):
+        tok = argv[i]
+        if tok in ("--color", "--root"):
+            i += 2
+            continue
+        if tok.startswith("-"):
+            if tok in ("-h", "--help", "-V", "--version"):
+                return None
+            i += 1
+            continue
+        if tok in KNOWN_COMMANDS:
+            return None
+        matches = difflib.get_close_matches(tok, KNOWN_COMMANDS, n=3, cutoff=0.5)
+        stderr_stream.write(  # type: ignore
+            "armath-remote-browser: '{}' is not a command. See 'armath-remote-browser --help'.\n".format(tok)
+        )
+        if matches:
+            stderr_stream.write("\nDid you mean:\n")  # type: ignore
+            for m in matches:
+                stderr_stream.write("  {}\n".format(m))  # type: ignore
+        return EXIT_USAGE
+    return None
+
+
 def build_parser():
     # type: () -> argparse.ArgumentParser
     def _make_shared(suppress_defaults):
@@ -822,7 +869,7 @@ def build_parser():
         p.add_argument("--no-color", action="store_true", default=d_bool, help="Disable ANSI colors (same as --color never / NO_COLOR=1).")
         p.add_argument("-q", "--quiet", action="store_true", default=d_bool, help="Suppress non-essential output.")
         p.add_argument("-v", "--verbose", action="store_true", default=d_bool, help="Show detailed logs.")
-        p.add_argument("-y", "--yes", action="store_true", default=d_bool, help="Skip interactive confirmation prompts.")
+        p.add_argument("-y", "--yes", action="store_true", default=d_bool, help="Skip interactive confirmation prompts (for scripts/automation).")
         return p
 
     shared_root = _make_shared(suppress_defaults=False)
@@ -830,17 +877,16 @@ def build_parser():
 
     epilog = (
         "Examples:\n"
-        "  armath-remote-browser                                     Open interactive terminal control panel\n"
-        "  sudo armath-remote-browser host install --seats 2         Set up Ubuntu Host with 2 isolated Pi seats\n"
-        "  sudo armath-remote-browser host seat list                 List configured Pi seats & audio sinks\n"
-        "  sudo armath-remote-browser host seat reset-profile 1      Reset seat :1 browser profile between classes\n"
-        "  armath-remote-browser client install --host armath@armath-pc.local --fallback-ip 192.168.1.52\n"
-        "  armath-remote-browser client config --profile crisp       Switch Pi client to crisp 1080p (shows diff)\n"
+        "  armath-remote-browser                                     Interactive control panel (auto-sudo)\n"
+        "  sudo armath-remote-browser host install --seats 2 -y      Set up Ubuntu Host non-interactively\n"
+        "  sudo armath-remote-browser host seat list --json          List seats & audio sinks as JSON\n"
+        "  armath-remote-browser client install --host armath@armath-pc.local --fallback-ip 192.168.1.52 -y\n"
+        "  armath-remote-browser client config --profile crisp -n    Preview profile switch (dry-run)\n"
         "  armath-remote-browser doctor --json                       Machine-readable JSON health report\n"
-        "  sudo bash armath-remote-browser-v*.sh install-cli         Install the single-file release as a command\n\n"
+        "  armath-remote-browser help host                           Show help for a specific command\n"
+        "  armath-remote-browser gui [--lang en|ru|hy]               Open trilingual desktop GUI (default: en)\n\n"
         "Exit Codes:\n"
-        "  0 = Success   1 = Health/Runtime Error   2 = Bad Arguments\n"
-        "  3 = Needs sudo   130 = Cancelled (Ctrl+C)\n"
+        "  0 = OK   1 = Error   2 = Usage   3 = Needs sudo   130 = Ctrl+C\n"
     )
     parser = argparse.ArgumentParser(
         prog="armath-remote-browser",
@@ -863,15 +909,15 @@ def build_parser():
     p_h_inst.add_argument("--browser", choices=["chromium", "chrome"], default="chromium", help="Flatpak browser (default: chromium, 100%% open-source).")
     p_h_inst.add_argument("--geometry", default="1280x720", help="Default seat geometry (default: 1280x720).")
     p_h_inst.add_argument("--vnc-password-file", default=None, help="Optional plaintext password file for non-interactive setup.")
-    p_h_inst.add_argument("--root", default="/", help="System root directory (for testing).")
-    p_h_inst.add_argument("--dry-run", action="store_true", help="Preview changes without modifying the machine.")
+    p_h_inst.add_argument("--root", default=argparse.SUPPRESS, help="System root directory (for testing).")
+    p_h_inst.add_argument("-n", "--dry-run", action="store_true", help="Preview changes without modifying the machine.")
 
     p_h_seat = host_sub.add_parser("seat", parents=[shared_sub], help="List, add, remove, restart, or reset-profile on virtual Pi seats (:1..:8).")
     p_h_seat.add_argument("action", choices=["list", "add", "remove", "restart", "reset-profile"])
     p_h_seat.add_argument("seat_num", nargs="?", type=int, default=None, help="Seat number (1..8).")
     p_h_seat.add_argument("--user", default=os.environ.get("SUDO_USER") or "armath")
     p_h_seat.add_argument("--json", action="store_true", help="Emit machine-readable JSON on stdout.")
-    p_h_seat.add_argument("--root", default="/")
+    p_h_seat.add_argument("--root", default=argparse.SUPPRESS)
 
     # CLIENT subcommands
     p_client = sub.add_parser("client", parents=[shared_sub], help="Configure and tune a 32-bit Raspberry Pi thin client (~585 kB).")
@@ -888,8 +934,8 @@ def build_parser():
     p_c_inst.add_argument("--windowed", action="store_true", help="Start windowed instead of fullscreen.")
     p_c_inst.add_argument("--no-passwd-sync", action="store_true", help="Do not copy ~/.vnc/passwd from host.")
     p_c_inst.add_argument("--user", default=None, help="Local Pi username (default: current user).")
-    p_c_inst.add_argument("--root", default="/")
-    p_c_inst.add_argument("--dry-run", action="store_true", help="Preview changes without modifying the Pi.")
+    p_c_inst.add_argument("--root", default=argparse.SUPPRESS)
+    p_c_inst.add_argument("-n", "--dry-run", action="store_true", help="Preview changes without modifying the Pi.")
 
     p_c_cfg = client_sub.add_parser("config", parents=[shared_sub], help="Inspect or update Pi client settings (profile, audio, seat, host) with live diff.")
     p_c_cfg.add_argument("--host", default=None, help="Update host spec user@hostname.")
@@ -903,9 +949,9 @@ def build_parser():
     win_grp.add_argument("--fullscreen", dest="fullscreen", action="store_true", default=None, help="Launch fullscreen.")
     win_grp.add_argument("--windowed", dest="fullscreen", action="store_false", default=None, help="Launch windowed.")
     p_c_cfg.add_argument("--json", action="store_true", help="Emit machine-readable JSON on stdout.")
-    p_c_cfg.add_argument("--dry-run", action="store_true", help="Preview diff without saving.")
+    p_c_cfg.add_argument("-n", "--dry-run", action="store_true", help="Preview diff without saving.")
     p_c_cfg.add_argument("--user", default=None)
-    p_c_cfg.add_argument("--root", default="/")
+    p_c_cfg.add_argument("--root", default=argparse.SUPPRESS)
 
     # DOCTOR / STATUS
     for cmd_name in ("doctor", "status"):
@@ -913,12 +959,12 @@ def build_parser():
         p_doc.add_argument("--mode", choices=["auto", "host", "client"], default="auto")
         p_doc.add_argument("--user", default=None)
         p_doc.add_argument("--json", action="store_true", help="Emit machine-readable JSON on stdout.")
-        p_doc.add_argument("--root", default="/")
+        p_doc.add_argument("--root", default=argparse.SUPPRESS)
 
     # INSTALL-CLI
     p_ic = sub.add_parser("install-cli", parents=[shared_sub], help="Install this single-file release as the `armath-remote-browser` system command.")
-    p_ic.add_argument("--dry-run", action="store_true", help="Show what would be installed without writing anything.")
-    p_ic.add_argument("--root", default="/", help=argparse.SUPPRESS)
+    p_ic.add_argument("-n", "--dry-run", action="store_true", help="Show what would be installed without writing anything.")
+    p_ic.add_argument("--root", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
 
     # UNINSTALL
     p_un = sub.add_parser("uninstall", parents=[shared_sub], help="Cleanly remove armath-remote-browser without touching Chromium 78 or Chrome 77.")
@@ -927,9 +973,18 @@ def build_parser():
     p_un.add_argument("--purge-flatpak", action="store_true", help="(Host only) Also uninstall Flatpak Chromium.")
     p_un.add_argument("--purge-profiles", action="store_true", help="(Host only) Also delete isolated chromium-pi-* browser profiles.")
     p_un.add_argument("--purge-backups", action="store_true", help="Also delete archived baseline backup folders.")
-    p_un.add_argument("--remove-cli", action="store_true", help="Also remove /opt, /usr/local/bin & bash completion.")
-    p_un.add_argument("--root", default="/")
-    p_un.add_argument("--dry-run", action="store_true")
+    p_un.add_argument("--remove-cli", action="store_true", help="Also remove CLI, menu icon, /opt & bash completion.")
+    p_un.add_argument("--root", default=argparse.SUPPRESS)
+    p_un.add_argument("-n", "--dry-run", action="store_true")
+
+    # GUI
+    p_gui = sub.add_parser("gui", parents=[shared_sub], help="Open the trilingual desktop GUI (default: English; switchable to RU / HY).")
+    p_gui.add_argument("--lang", choices=["en", "ru", "hy"], default=None, help="Initial UI language (default: en).")
+    p_gui.add_argument("--root", default=argparse.SUPPRESS)
+
+    # HELP
+    p_help = sub.add_parser("help", parents=[shared_sub], help="Show help for armath-remote-browser or a specific command.")
+    p_help.add_argument("topic", nargs="?", default=None, help="Command name (e.g. host, client, doctor, uninstall).")
 
     # COMPLETION
     p_comp = sub.add_parser("completion", parents=[shared_sub], help="Print shell tab-completion script (e.g. `completion bash`).")
@@ -940,11 +995,35 @@ def build_parser():
 
 def main(argv=None, stdout=None, stderr=None, stdin=None, input_fn=None):
     # type: (Optional[List[str]], Optional[object], Optional[object], Optional[object], Optional[Callable[[str], str]]) -> int
+    raw_argv = list(sys.argv[1:] if argv is None else argv)
+    err_stream = stderr if stderr is not None else sys.stderr
+    out_stream = stdout if stdout is not None else sys.stdout
+
+    typo_rc = _check_unknown_command(raw_argv, err_stream)
+    if typo_rc is not None:
+        return typo_rc
+
     parser = build_parser()
-    args = parser.parse_args(argv)
-    con = _make_console(args, stdout=stdout, stderr=stderr, stdin=stdin)
+    args = parser.parse_args(raw_argv)
+    con = _make_console(args, stdout=out_stream, stderr=err_stream, stdin=stdin)
 
     try:
+        if args.command == "help":
+            if args.topic:
+                if args.topic not in KNOWN_COMMANDS:
+                    return _check_unknown_command([args.topic], err_stream) or EXIT_USAGE
+                sub_actions = [a for a in parser._actions if isinstance(a, argparse._SubParsersAction)]
+                if sub_actions and args.topic in sub_actions[0].choices:
+                    sub_actions[0].choices[args.topic].print_help(con.stdout)  # type: ignore
+                    return EXIT_OK
+            parser.print_help(con.stdout)  # type: ignore
+            return EXIT_OK
+
+        if args.command == "gui":
+            from .gui import launch_gui
+
+            return launch_gui(lang=args.lang, root_dir=args.root)
+
         if args.command is None:
             if con.interactive or input_fn is not None:
                 return _interactive_menu(args, con, input_fn=input_fn)
