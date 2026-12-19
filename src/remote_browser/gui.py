@@ -22,8 +22,17 @@ from typing import Dict, List, Optional, Tuple
 from . import BUNDLE_CLI_BYTES, BUNDLE_PATH, __version__
 from .client_setup import read_client_config
 from .i18n import LANG_BUTTON_LABELS, SUPPORTED_LANGS, load_saved_lang, normalize_lang, save_lang, tr
+from .options import (
+    HOST_TOGGLE_OPTIONS,
+    default_browser_id,
+    default_host_options,
+    enabled_browser_options,
+    host_options_from_meta,
+    host_options_to_cli_flags,
+    should_show_browser_picker,
+)
 from .selfinstall import inspect_installed, version_tuple
-from .sysutils import detect_arch, resolve_user_home
+from .sysutils import detect_arch, parse_os_release, resolve_user_home
 
 
 def detect_host_address(uname):
@@ -137,12 +146,20 @@ class RemoteBrowserController(object):
 
         is_host = os.path.isfile(host_json) or (not client_cfg and detect_arch() in ("x86_64", "amd64"))
         host_seats = []  # type: List[int]
+        host_meta = None  # type: Optional[Dict[str, object]]
         if os.path.isfile(host_json):
             try:
                 with open(host_json, "r", encoding="utf-8") as fh:
-                    host_seats = list(json.load(fh).get("seats", [1]))
+                    host_meta = json.load(fh)
+                host_seats = list(host_meta.get("seats", [1]))  # type: ignore
             except (OSError, ValueError):
                 host_seats = [1]
+                host_meta = None
+
+        os_rel = parse_os_release(root_dir=self.root_dir)
+        host_options = host_options_from_meta(host_meta)
+        browser_choices = enabled_browser_options(os_rel=os_rel)
+        show_browser_picker = should_show_browser_picker(os_rel=os_rel)
 
         inst = inspect_installed("remote-browser", "remote_browser", root_dir=self.root_dir)
         layout = str(inst.get("layout", "none"))
@@ -164,6 +181,9 @@ class RemoteBrowserController(object):
             "is_host": is_host,
             "host_configured": os.path.isfile(host_json),
             "host_seats": host_seats,
+            "host_options": host_options,
+            "browser_choices": browser_choices,
+            "show_browser_picker": show_browser_picker,
             "host_addr": host_addr,
             "lan_ip": lan_ip,
             "client_configured": bool(client_cfg),
@@ -204,11 +224,15 @@ class RemoteBrowserController(object):
             return False, "cancelled", out
         return proc.returncode == 0, ("ok" if proc.returncode == 0 else "error"), out
 
-    def run_host_install(self, seats, vnc_password):
-        # type: (int, str) -> Tuple[bool, str, str]
+    def run_host_install(self, seats, vnc_password, host_opts=None):
+        # type: (int, str, Optional[Dict[str, object]]) -> Tuple[bool, str, str]
         pw_file = ""
         try:
-            args = ["host", "install", "--seats", str(seats), "--yes"]
+            merged = default_host_options()
+            if isinstance(host_opts, dict):
+                merged.update(host_opts)
+            merged["seats"] = int(seats)
+            args = ["host", "install"] + host_options_to_cli_flags(merged) + ["--yes"]
             if vnc_password:
                 fd, pw_file = tempfile.mkstemp(prefix="remote-browser-pw-")
                 with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
@@ -337,6 +361,36 @@ def _run_gtk(controller, initial_lang):
             self.host_grid.attach(self.lbl_pw, 0, 2, 1, 1)
             self.host_grid.attach(self.ent_pw, 1, 2, 1, 1)
             self.host_grid.attach(self.hint_pw, 0, 3, 2, 1)
+
+            # Collapsible Advanced Host Options (auto-hides browser picker when only 1 option is active!)
+            self.host_adv_expander = Gtk.Expander()
+            self.host_adv_expander.set_expanded(False)
+            adv_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            adv_box.set_margin_top(6)
+
+            self.host_browser_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            self.lbl_hbrowser = Gtk.Label(xalign=0)
+            self.cmb_hbrowser = Gtk.ComboBoxText()
+            self.host_browser_row.pack_start(self.lbl_hbrowser, False, False, 0)
+            self.host_browser_row.pack_start(self.cmb_hbrowser, True, True, 0)
+            adv_box.pack_start(self.host_browser_row, False, False, 0)
+
+            self.host_toggle_checks = {}  # type: Dict[str, Gtk.CheckButton]
+            saved_hopts = self.state.get("host_options", default_host_options())
+            for item in HOST_TOGGLE_OPTIONS:
+                tkey = str(item["key"])
+                cb = Gtk.CheckButton()
+                cb.set_active(bool(saved_hopts.get(tkey, item["default"])))  # type: ignore
+                adv_box.pack_start(cb, False, False, 0)
+                self.host_toggle_checks[tkey] = cb
+
+            self.btn_host_reset = Gtk.Button()
+            self.btn_host_reset.set_halign(Gtk.Align.START)
+            self.btn_host_reset.connect("clicked", self._on_host_reset_defaults)
+            adv_box.pack_start(self.btn_host_reset, False, False, 2)
+
+            self.host_adv_expander.add(adv_box)
+            self.host_grid.attach(self.host_adv_expander, 0, 4, 2, 1)
             opt_outer.pack_start(self.host_grid, False, False, 0)
 
             # Client form
@@ -492,6 +546,41 @@ def _run_gtk(controller, initial_lang):
             self.cmb_caud.append_text(tr(L, "aud_off"))
             self.cmb_caud.set_active(cur_a)
 
+        def _populate_host_browser_combo(self):
+            L = self.lang
+            choices = self.state.get("browser_choices", [])
+            hopts = self.state.get("host_options", default_host_options())
+            cur_idx = self.cmb_hbrowser.get_active()
+            self.cmb_hbrowser.remove_all()
+            selected = 0
+            for idx, b in enumerate(choices):  # type: ignore
+                tier_key = "tier_" + str(b.get("effective_tier", "default"))
+                label = "{} [{}]".format(tr(L, str(b["i18n_label"])), tr(L, tier_key))
+                self.cmb_hbrowser.append_text(label)
+                if str(b["id"]) == str(hopts.get("browser", default_browser_id())):  # type: ignore
+                    selected = idx
+            if choices:
+                self.cmb_hbrowser.set_active(cur_idx if 0 <= cur_idx < len(choices) else selected)  # type: ignore
+
+        def _on_host_reset_defaults(self, _btn):
+            defs = default_host_options()
+            for item in HOST_TOGGLE_OPTIONS:
+                tkey = str(item["key"])
+                self.host_toggle_checks[tkey].set_active(bool(defs[tkey]))
+            if self.state.get("browser_choices"):
+                self.cmb_hbrowser.set_active(0)
+
+        def _collect_host_options(self):
+            opts = default_host_options()
+            for item in HOST_TOGGLE_OPTIONS:
+                tkey = str(item["key"])
+                opts[tkey] = bool(self.host_toggle_checks[tkey].get_active())
+            choices = self.state.get("browser_choices", [])
+            idx = self.cmb_hbrowser.get_active()
+            if choices and 0 <= idx < len(choices):  # type: ignore
+                opts["browser"] = str(choices[idx]["id"])  # type: ignore
+            return opts
+
         def _apply_language(self):
             L = self.lang
             self.set_title("{} v{}".format(tr(L, "app_title"), __version__))
@@ -508,6 +597,15 @@ def _run_gtk(controller, initial_lang):
             self.hint_seats.set_markup("<small>{}</small>".format(GLib.markup_escape_text(tr(L, "hint_host_seats"))))
             self.lbl_pw.set_text(tr(L, "lbl_host_passwd"))
             self.hint_pw.set_markup("<small>{}</small>".format(GLib.markup_escape_text(tr(L, "hint_host_passwd"))))
+            self.host_adv_expander.set_label(tr(L, "adv_options_title"))
+            self.lbl_hbrowser.set_text(tr(L, "lbl_host_browser"))
+            for item in HOST_TOGGLE_OPTIONS:
+                tkey = str(item["key"])
+                cb = self.host_toggle_checks[tkey]
+                cb.set_label(tr(L, str(item["i18n_label"])))
+                cb.set_tooltip_text(tr(L, str(item["i18n_hint"])))
+            self.btn_host_reset.set_label(tr(L, "btn_reset_defaults"))
+            self._populate_host_browser_combo()
             self.lbl_chost.set_text(tr(L, "lbl_client_host"))
             self.hint_chost.set_markup("<small>{}</small>".format(GLib.markup_escape_text(tr(L, "hint_client_host"))))
             self.lbl_cip.set_text(tr(L, "lbl_client_fallback"))
@@ -546,6 +644,7 @@ def _run_gtk(controller, initial_lang):
 
             if viewing_host:
                 self.host_grid.show()
+                self.host_browser_row.set_visible(bool(st.get("show_browser_picker")))
                 self.client_grid.hide()
                 if st["host_configured"]:
                     seats_n = len(st["host_seats"]) or 1
@@ -661,7 +760,8 @@ def _run_gtk(controller, initial_lang):
                     return
                 if not self._confirm("confirm_host_title", "confirm_host_msg"):
                     return
-                self._run_bg(lambda: controller.run_host_install(seats, pw))
+                chosen_opts = self._collect_host_options()
+                self._run_bg(lambda: controller.run_host_install(seats, pw, host_opts=chosen_opts))
             else:
                 host = self.ent_chost.get_text().strip() or "user@browser-host.local"
                 fb = self.ent_cip.get_text().strip()
@@ -775,6 +875,56 @@ def _run_tk(controller, initial_lang):
     lbl_pw.grid(row=2, column=0, sticky="w", padx=(0, 10))
     ent_pw.grid(row=2, column=1, sticky="ew")
     hint_pw.grid(row=3, column=0, columnspan=2, sticky="w")
+
+    # Collapsible Advanced Host Options (Tkinter) — browser picker auto-hides when only 1 option is active
+    adv_open = [False]
+    adv_wrap = ttk.Frame(host_frm)
+    adv_wrap.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+    btn_adv_toggle = ttk.Button(adv_wrap)
+    btn_adv_toggle.pack(anchor="w")
+    adv_inner = ttk.Frame(adv_wrap, padding=(6, 4, 0, 0))
+
+    hbrowser_row = ttk.Frame(adv_inner)
+    lbl_hbrowser = ttk.Label(hbrowser_row)
+    hbrowser_var = tk.StringVar(value=str(state.get("host_options", default_host_options()).get("browser", default_browser_id())))
+    cmb_hbrowser = ttk.Combobox(hbrowser_row, textvariable=hbrowser_var, state="readonly", width=36)
+    lbl_hbrowser.pack(side="left", padx=(0, 8))
+    cmb_hbrowser.pack(side="left", fill="x", expand=True)
+
+    tk_host_toggle_vars = {}  # type: Dict[str, tk.BooleanVar]
+    tk_host_toggle_checks = {}  # type: Dict[str, ttk.Checkbutton]
+    saved_tk_hopts = state.get("host_options", default_host_options())
+    for item in HOST_TOGGLE_OPTIONS:
+        tkey = str(item["key"])
+        bv = tk.BooleanVar(value=bool(saved_tk_hopts.get(tkey, item["default"])))  # type: ignore
+        cb = ttk.Checkbutton(adv_inner, variable=bv)
+        cb.pack(anchor="w", pady=1)
+        tk_host_toggle_vars[tkey] = bv
+        tk_host_toggle_checks[tkey] = cb
+
+    def reset_tk_host_defaults():
+        defs = default_host_options()
+        for item in HOST_TOGGLE_OPTIONS:
+            tkey = str(item["key"])
+            tk_host_toggle_vars[tkey].set(bool(defs[tkey]))
+        hbrowser_var.set(str(defs["browser"]))
+
+    btn_host_reset = ttk.Button(adv_inner, command=reset_tk_host_defaults)
+    btn_host_reset.pack(anchor="w", pady=(4, 0))
+
+    def update_adv_btn():
+        L = lang_var.get()
+        btn_adv_toggle.configure(text=tr(L, "adv_options_open" if adv_open[0] else "adv_options_closed"))
+
+    def toggle_adv():
+        adv_open[0] = not adv_open[0]
+        if adv_open[0]:
+            adv_inner.pack(fill="x", pady=(4, 0))
+        else:
+            adv_inner.pack_forget()
+        update_adv_btn()
+
+    btn_adv_toggle.configure(command=toggle_adv)
 
     client_frm = ttk.Frame(oframe)
     cfg = state["client_cfg"]
@@ -898,6 +1048,12 @@ def _run_tk(controller, initial_lang):
         hint_seats.configure(text=tr(L, "hint_host_seats"))
         lbl_pw.configure(text=tr(L, "lbl_host_passwd"))
         hint_pw.configure(text=tr(L, "hint_host_passwd"))
+        lbl_hbrowser.configure(text=tr(L, "lbl_host_browser"))
+        for item in HOST_TOGGLE_OPTIONS:
+            tkey = str(item["key"])
+            tk_host_toggle_checks[tkey].configure(text=tr(L, str(item["i18n_label"])))
+        btn_host_reset.configure(text=tr(L, "btn_reset_defaults"))
+        update_adv_btn()
         lbl_chost.configure(text=tr(L, "lbl_client_host"))
         hint_chost.configure(text=tr(L, "hint_client_host"))
         lbl_cip.configure(text=tr(L, "lbl_client_fallback"))
@@ -948,6 +1104,12 @@ def _run_tk(controller, initial_lang):
 
         if viewing_host:
             host_frm.pack(fill="x")
+            if st.get("show_browser_picker"):
+                b_ids = [str(b["id"]) for b in st.get("browser_choices", [])]  # type: ignore
+                cmb_hbrowser.configure(values=tuple(b_ids))
+                hbrowser_row.pack(fill="x", pady=(0, 4), before=tk_host_toggle_checks[str(HOST_TOGGLE_OPTIONS[0]["key"])])
+            else:
+                hbrowser_row.pack_forget()
             if st["host_configured"]:
                 seats_n = len(st["host_seats"]) or 1
                 stat_labels["lbl_setup"][1].configure(text=tr(L, "val_configured_host", seats=seats_n))
@@ -1039,7 +1201,13 @@ def _run_tk(controller, initial_lang):
                 return
             if not messagebox.askyesno(tr(L, "confirm_host_title"), tr(L, "confirm_host_msg")):
                 return
-            run_bg(lambda: controller.run_host_install(seats, pw))
+            chosen_opts = default_host_options()
+            for item in HOST_TOGGLE_OPTIONS:
+                tkey = str(item["key"])
+                chosen_opts[tkey] = bool(tk_host_toggle_vars[tkey].get())
+            if state.get("show_browser_picker") and hbrowser_var.get().strip():
+                chosen_opts["browser"] = hbrowser_var.get().strip()
+            run_bg(lambda: controller.run_host_install(seats, pw, host_opts=chosen_opts))
         else:
             host = chost_var.get().strip() or "user@browser-host.local"
             fb = cip_var.get().strip()

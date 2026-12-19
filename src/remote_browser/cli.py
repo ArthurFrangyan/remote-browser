@@ -15,8 +15,20 @@ from .client_setup import install_client, read_client_config, update_client_conf
 from .doctor import run_doctor
 from .host_setup import install_host, manage_host_seats
 from .i18n import render_menu_desktop_entry
+from .options import (
+    GEOMETRY_PRESETS,
+    HOST_TOGGLE_OPTIONS,
+    default_browser_id,
+    default_host_options,
+    describe_host_options,
+    enabled_browser_options,
+    host_options_from_meta,
+    host_options_to_cli_flags,
+    resolve_browser_option,
+    should_show_browser_picker,
+)
 from .selfinstall import inspect_installed, install_single_file, version_tuple
-from .sysutils import detect_arch, is_live_linux_root, resolve_user_home
+from .sysutils import detect_arch, is_live_linux_root, parse_os_release, resolve_user_home
 from .tui import (
     EXIT_ERROR,
     EXIT_INTERRUPTED,
@@ -149,23 +161,44 @@ def _cmd_host_install(args, con, input_fn=None):
     if perm_rc is not None:
         return perm_rc
 
+    os_rel = parse_os_release(root_dir=args.root)
+    b_opt, b_err = resolve_browser_option(args.browser, os_rel=os_rel)
+    if b_opt is None:
+        con.error_box(
+            b_err,
+            why="Only enabled browser strategies can be installed in this release.",
+            fix="remote-browser host options",
+        )
+        return EXIT_USAGE
+
+    autostart = bool(getattr(args, "autostart", True))
+    host_audio = bool(getattr(args, "host_audio", True))
+    menu_shortcut = bool(getattr(args, "menu_shortcut", True))
+    desktop_shortcut = bool(getattr(args, "desktop_shortcut", False))
+    update_browser = bool(getattr(args, "update_browser", False))
+
     con.banner(
         "Remote Browser v{} — Ubuntu Host Setup".format(__version__),
-        "64-bit Flatpak Chromium + TigerVNC localhost seats + isolated PulseAudio",
+        "64-bit Flatpak Chromium + TigerVNC localhost seats + optional isolated audio",
     )
     con.kv_table(
         [
             ("Desktop User", args.user),
-            ("Browser", args.browser),
+            ("Browser", "{} [{}]".format(b_opt["label"], b_opt["tier_badge"])),
             ("Virtual Seats", "1..{} (127.0.0.1:5901..590{})".format(args.seats, args.seats)),
             ("Geometry", args.geometry),
+            ("Auto-start on boot", "ON" if autostart else "OFF (--no-autostart)"),
+            ("Stream audio to Pis", "ON (silent on Host PC)" if host_audio else "OFF (--no-host-audio)"),
+            ("Applications Menu icon", "ON" if menu_shortcut else "OFF (--no-menu-shortcut)"),
+            ("Host Desktop icon", "ON (--desktop-shortcut)" if desktop_shortcut else "OFF"),
+            ("Update existing Flatpak", "ON (--update-browser)" if update_browser else "OFF"),
             ("Mode", "DRY-RUN (no files changed)" if args.dry_run else "APPLY"),
         ]
     )
 
     if not args.dry_run:
         if not con.confirm(
-            "\nProceed with Ubuntu Host setup (legacy Google Chrome will NOT be modified)?",
+            "\nProceed with Ubuntu Host setup (existing browsers on this PC stay untouched)?",
             default_yes=True,
             assume_yes=getattr(args, "yes", False),
             input_fn=input_fn,
@@ -176,11 +209,16 @@ def _cmd_host_install(args, con, input_fn=None):
     res = install_host(
         host_user=args.user,
         seats=args.seats,
-        browser=args.browser,
+        browser=str(b_opt["id"]),
         geometry=args.geometry,
         vnc_password_file=args.vnc_password_file,
         root_dir=args.root,
         dry_run=args.dry_run,
+        autostart=autostart,
+        host_audio=host_audio,
+        menu_shortcut=menu_shortcut,
+        desktop_shortcut=desktop_shortcut,
+        update_browser=update_browser,
     )
     if not res.get("ok"):
         con.error_box(
@@ -199,6 +237,49 @@ def _cmd_host_install(args, con, input_fn=None):
             con.badge("OK", "READY"), res.get("seats")
         )
     )
+    return EXIT_OK
+
+
+def _cmd_host_options(args, con):
+    # type: (argparse.Namespace, Console) -> int
+    os_rel = parse_os_release(root_dir=args.root)
+    info = describe_host_options(os_rel=os_rel)
+    if getattr(args, "json", False):
+        con.stdout.write(json.dumps(info, indent=2, sort_keys=True) + "\n")  # type: ignore
+        return EXIT_OK
+
+    con.banner(
+        "Remote Browser v{} — Host Installation Options".format(__version__),
+        "Declarative catalog (tiers: default | recommended | not_recommended)",
+    )
+    picker_note = (
+        "visible ({} enabled options)".format(info["enabled_browser_count"])
+        if info["show_browser_picker_in_gui"]
+        else "hidden automatically (only 1 enabled option: {})".format(info["default_browser"])
+    )
+    con.write_out("  GUI browser picker: {}".format(picker_note))
+
+    con.section("Browser Engine Strategies (--browser)")
+    for opt in info["browser_options"]:  # type: ignore
+        status = con.badge("OK", "ACTIVE") if opt["enabled"] else con.badge("SKIP", "PLANNED")
+        tier = str(opt["tier_badge"])
+        con.write_out("  {}  {}  [{}]".format(status, con.style(str(opt["id"]), con.ANSI_BOLD), tier))
+        con.write_out("       {}".format(opt["description"]))
+        if opt.get("warning") and opt.get("effective_tier") == "not_recommended":
+            con.write_out("       Note: {}".format(opt["warning"]))
+
+    con.section("Host Setup Checkboxes (CLI flags & Advanced Options)")
+    for t in info["toggle_options"]:  # type: ignore
+        mark = "[x]" if t["default"] else "[ ]"
+        con.write_out(
+            "  {}  {}  ({} / {})".format(
+                con.style(mark, con.ANSI_CYAN, con.ANSI_BOLD),
+                t["label"],
+                t["flag_on"],
+                t["flag_off"],
+            )
+        )
+        con.write_out("       {}".format(t["description"]))
     return EXIT_OK
 
 
@@ -790,6 +871,108 @@ def _show_menu_help(choice, num_options, extra, con):
     )
 
 
+def _host_advanced_options_menu(host_opts, root_dir, con, input_fn=None):
+    # type: (dict, str, Console, Optional[Callable[[str], str]]) -> None
+    """Interactive checklist submenu for Host Advanced Options (keeps main 0-9 menu compact)."""
+    os_rel = parse_os_release(root_dir=root_dir)
+    ask = input_fn if input_fn is not None else input
+
+    while True:
+        con.banner(
+            "Remote Browser v{} — Host Advanced Options".format(__version__),
+            "Toggle checkboxes [1-5], adjust seats/resolution, or press [b] to return",
+        )
+        menu_items = []  # type: List[Tuple[str, str]]
+        for idx, item in enumerate(HOST_TOGGLE_OPTIONS, 1):
+            key = str(item["key"])
+            on = bool(host_opts.get(key, item["default"]))
+            mark = "[x]" if on else "[ ]"
+            flag = str(item["flag_on"] if on else item["flag_off"])
+            menu_items.append((str(idx), "{} {} ({})".format(mark, item["label"], flag)))
+
+        menu_items.append(("6", "Virtual Pi seats: {} (1-8)".format(host_opts.get("seats", 1))))
+        menu_items.append(("7", "Screen resolution: {}".format(host_opts.get("geometry", "1280x720"))))
+
+        if should_show_browser_picker(os_rel=os_rel):
+            menu_items.append(("8", "Browser engine: {} (choose default/recommended)".format(host_opts.get("browser", default_browser_id()))))
+        else:
+            menu_items.append(("8", "View browser engine catalog & tiers (active: {} [Default])".format(host_opts.get("browser", default_browser_id()))))
+
+        menu_items.append(("r", "Reset all options to defaults"))
+        menu_items.append(("b", "Back to Host menu"))
+
+        choice = con.menu_prompt("Toggle or Edit Option", menu_items, default_choice="b", input_fn=input_fn, show_help=False)
+        if choice in ("q", "b"):
+            return
+        if choice == "r":
+            host_opts.clear()
+            host_opts.update(default_host_options())
+            con.write_out("  {} Reset all Host options to defaults.".format(con.badge("OK", "RESET")))
+            continue
+        if choice in ("1", "2", "3", "4", "5"):
+            item = HOST_TOGGLE_OPTIONS[int(choice) - 1]
+            key = str(item["key"])
+            host_opts[key] = not bool(host_opts.get(key, item["default"]))
+            continue
+        if choice == "6":
+            try:
+                raw_s = ask("  Virtual Pi seats (1-8) [{}]: ".format(host_opts.get("seats", 1))).strip()
+            except (EOFError, StopIteration):
+                return
+            if raw_s:
+                try:
+                    n = int(raw_s)
+                    if 1 <= n <= 8:
+                        host_opts["seats"] = n
+                    else:
+                        con.write_err("  Seats must be between 1 and 8.")
+                except ValueError:
+                    con.write_err("  Please enter a number from 1 to 8.")
+            continue
+        if choice == "7":
+            cur_g = str(host_opts.get("geometry", "1280x720"))
+            presets_str = ", ".join(GEOMETRY_PRESETS)
+            try:
+                raw_g = ask("  Resolution ({}) [{}]: ".format(presets_str, cur_g)).strip()
+            except (EOFError, StopIteration):
+                return
+            if raw_g:
+                host_opts["geometry"] = raw_g
+            continue
+        if choice == "8":
+            enabled_b = enabled_browser_options(os_rel=os_rel)
+            if len(enabled_b) >= 2:
+                b_items = [
+                    (str(i), "{} [{}] — {}".format(b["label"], b["tier_badge"], b["description"]))
+                    for i, b in enumerate(enabled_b, 1)
+                ]
+                b_pick = con.menu_prompt("Browser Engine", b_items, default_choice="1", input_fn=input_fn, show_help=False)
+                if b_pick.isdigit() and 1 <= int(b_pick) <= len(enabled_b):
+                    host_opts["browser"] = str(enabled_b[int(b_pick) - 1]["id"])
+            else:
+                _cmd_host_options(argparse.Namespace(root=root_dir, json=False), con)
+                if not con.pause(input_fn=input_fn):
+                    return
+
+
+def _summarize_custom_host_options(host_opts):
+    # type: (dict) -> str
+    defaults = default_host_options()
+    diffs = []  # type: List[str]
+    if host_opts.get("seats", 1) != defaults["seats"]:
+        diffs.append("seats={}".format(host_opts["seats"]))
+    if host_opts.get("geometry", "1280x720") != defaults["geometry"]:
+        diffs.append("geometry={}".format(host_opts["geometry"]))
+    if host_opts.get("browser", defaults["browser"]) != defaults["browser"]:
+        diffs.append("browser={}".format(host_opts["browser"]))
+    for item in HOST_TOGGLE_OPTIONS:
+        key = str(item["key"])
+        val = bool(host_opts.get(key, item["default"]))
+        if val != bool(item["default"]):
+            diffs.append(str(item["flag_on"] if val else item["flag_off"]))
+    return ", ".join(diffs)
+
+
 def _interactive_menu(args, con, input_fn=None, sudo_runner=None, bundle_path=None):
     # type: (argparse.Namespace, Console, Optional[Callable[[str], str]], Optional[Callable[[List[str]], int]], Optional[str]) -> int
     extra = []  # type: List[str]
@@ -803,16 +986,28 @@ def _interactive_menu(args, con, input_fn=None, sudo_runner=None, bundle_path=No
         extra.append("--verbose")
 
     active_bundle = bundle_path if bundle_path is not None else BUNDLE_PATH
+    host_opts = None  # type: Optional[dict]
 
     while True:
         uname = os.environ.get("SUDO_USER") or os.environ.get("USER") or "pi"
         home = resolve_user_home(uname, root_dir=args.root)
         cfg_dir = os.path.join(home, ".config", "remote-browser")
-        is_host = os.path.isfile(os.path.join(cfg_dir, "host.json")) or (
+        host_json = os.path.join(cfg_dir, "host.json")
+        is_host = os.path.isfile(host_json) or (
             not os.path.isfile(os.path.join(cfg_dir, "client.conf")) and detect_arch() in ("x86_64", "amd64")
         )
         role_label = "Ubuntu 64-bit Host" if is_host else "Raspberry Pi Thin Client"
         cli_status, install_label, recommend_install = _installed_cli_status(args.root)
+
+        if host_opts is None:
+            saved_meta = None
+            if os.path.isfile(host_json):
+                try:
+                    with open(host_json, "r", encoding="utf-8") as fh:
+                        saved_meta = json.load(fh)
+                except (OSError, ValueError):
+                    saved_meta = None
+            host_opts = host_options_from_meta(saved_meta)
 
         con.banner(
             "Remote Browser v{} — Terminal Control Panel".format(__version__),
@@ -820,18 +1015,20 @@ def _interactive_menu(args, con, input_fn=None, sudo_runner=None, bundle_path=No
         )
 
         if is_host:
-            host_json = os.path.join(cfg_dir, "host.json")
             if os.path.isfile(host_json):
                 from .gui import detect_host_address
 
                 h_addr, h_ip = detect_host_address(uname)
                 con.write_out("  Host Ready! On each Raspberry Pi, connect to: {}  (Backup IP: {})".format(h_addr, h_ip))
             else:
-                con.write_out("  Step 1 of 2: Pick [3] to set up this PC as the Browser Host (then connect Pis in Step 2).")
+                con.write_out("  Step 1 of 2: Pick [3] to set up this PC as the Browser Host (or [a] for advanced options).")
+            custom_summary = _summarize_custom_host_options(host_opts)
+            if custom_summary:
+                con.write_out("  Active custom options: {}".format(custom_summary))
             options = [
-                ("1", "Run Health Doctor (read-only: systemd, VNC, audio sink, Chrome 77)"),
+                ("1", "Run Health Doctor (read-only: systemd, VNC, audio, existing browsers)"),
                 ("2", "List virtual Pi seats (:1..:8)"),
-                ("3", "Step 1: Install / Repair Ubuntu Host (Flatpak Chromium + TigerVNC + Audio)"),
+                ("3", "Step 1: Install / Repair Ubuntu Host (Flatpak Chromium + TigerVNC)"),
                 ("4", "Uninstall cleanly (restores original baseline)"),
             ]
             if active_bundle:
@@ -841,10 +1038,14 @@ def _interactive_menu(args, con, input_fn=None, sudo_runner=None, bundle_path=No
             else:
                 options.append(("5", "Print Bash tab-completion script"))
                 default_choice = "1"
+            options.append(("a", "Advanced install options (seats, resolution, checkboxes)"))
 
             choice = con.menu_prompt("Host Actions", options, default_choice=default_choice, input_fn=input_fn)
             if choice == "q":
                 return EXIT_OK
+            if choice == "a":
+                _host_advanced_options_menu(host_opts, args.root, con, input_fn=input_fn)
+                continue
             if choice == "h" or choice.startswith("h:"):
                 _show_menu_help(choice, len(options), extra, con)
             elif choice == "1":
@@ -869,7 +1070,7 @@ def _interactive_menu(args, con, input_fn=None, sudo_runner=None, bundle_path=No
                 )
             elif choice == "3":
                 _run_menu_subcommand(
-                    ["host", "install", "--root", args.root] + extra,
+                    ["host", "install"] + host_options_to_cli_flags(host_opts) + ["--root", args.root] + extra,
                     needs_root=True,
                     root_dir=args.root,
                     con=con,
@@ -1103,14 +1304,36 @@ def build_parser():
     p_host = sub.add_parser("host", parents=[shared_sub], help="Configure and manage the 64-bit Ubuntu Browser Host PC.")
     host_sub = p_host.add_subparsers(dest="host_action")
 
-    p_h_inst = host_sub.add_parser("install", parents=[shared_sub], help="Install Flatpak Chromium, TigerVNC, Openbox, isolated PulseAudio & systemd seats.")
+    p_h_inst = host_sub.add_parser("install", parents=[shared_sub], help="Install Flatpak Chromium, TigerVNC, Openbox, optional isolated audio & systemd seats.")
     p_h_inst.add_argument("--user", default=os.environ.get("SUDO_USER") or os.environ.get("USER") or "user", help="Desktop username owning VNC seats (default: current user).")
     p_h_inst.add_argument("--seats", type=int, default=1, help="Number of isolated Pi seats :1..:N to enable (default: 1).")
-    p_h_inst.add_argument("--browser", choices=["chromium", "chrome"], default="chromium", help="Flatpak browser (default: chromium, 100%% open-source).")
+    p_h_inst.add_argument("--browser", default=default_browser_id(), help="Browser strategy ID (run `remote-browser host options` to see active & planned tiers; default: flatpak-chromium).")
     p_h_inst.add_argument("--geometry", default="1280x720", help="Default seat geometry (default: 1280x720).")
     p_h_inst.add_argument("--vnc-password-file", default=None, help="Optional plaintext password file for non-interactive setup.")
+    for t_opt in HOST_TOGGLE_OPTIONS:
+        t_grp = p_h_inst.add_mutually_exclusive_group()
+        t_key = str(t_opt["key"])
+        t_def = bool(t_opt["default"])
+        t_grp.add_argument(
+            str(t_opt["flag_on"]),
+            dest=t_key,
+            action="store_true",
+            default=t_def,
+            help="{} (default: {}).".format(t_opt["label"], "ON" if t_def else "OFF"),
+        )
+        t_grp.add_argument(
+            str(t_opt["flag_off"]),
+            dest=t_key,
+            action="store_false",
+            default=t_def,
+            help="Disable: {}.".format(t_opt["label"]),
+        )
     p_h_inst.add_argument("--root", default=argparse.SUPPRESS, help="System root directory (for testing).")
     p_h_inst.add_argument("-n", "--dry-run", action="store_true", help="Preview changes without modifying the machine.")
+
+    p_h_opt = host_sub.add_parser("options", parents=[shared_sub], help="List Host browser engine tiers (default/recommended/not_recommended) and setup checkboxes.")
+    p_h_opt.add_argument("--json", action="store_true", help="Emit machine-readable JSON on stdout.")
+    p_h_opt.add_argument("--root", default=argparse.SUPPRESS)
 
     p_h_seat = host_sub.add_parser("seat", parents=[shared_sub], help="List, add, remove, restart, or reset-profile on virtual Pi seats (:1..:8).")
     p_h_seat.add_argument("action", choices=["list", "add", "remove", "restart", "reset-profile"])
@@ -1241,6 +1464,8 @@ def main(argv=None, stdout=None, stderr=None, stdin=None, input_fn=None):
         if args.command == "host":
             if args.host_action == "install":
                 return _cmd_host_install(args, con, input_fn=input_fn)
+            if args.host_action == "options":
+                return _cmd_host_options(args, con)
             if args.host_action == "seat":
                 return _cmd_host_seat(args, con, input_fn=input_fn)
             parser.parse_args(["host", "--help"])

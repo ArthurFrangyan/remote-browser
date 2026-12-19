@@ -3,7 +3,9 @@
 from typing import Dict
 
 SUPPORTED_BROWSERS = {
+    "flatpak-chromium": "org.chromium.Chromium",
     "chromium": "org.chromium.Chromium",
+    "flatpak-chrome": "com.google.Chrome",
     "chrome": "com.google.Chrome",
 }
 
@@ -28,38 +30,52 @@ def render_openbox_kiosk_xml():
 """
 
 
-def render_xstartup_seat_sh(browser_key="chromium", openbox_cfg_path="$HOME/.config/remote-browser/openbox-kiosk-rc.xml"):
-    # type: (str, str) -> str
-    """Resilient Xvnc startup script: isolated virtual audio sink, clipboard, borderless Openbox & WebGL-safe auto-relaunch."""
-    app_id = SUPPORTED_BROWSERS.get(browser_key, SUPPORTED_BROWSERS["chromium"])
-    return """#!/bin/sh
-# Managed by remote-browser — isolated virtual audio + WebGL-safe auto-relaunch loop
-unset SESSION_MANAGER
-unset DBUS_SESSION_BUS_ADDRESS
-
-SEAT="${{REMOTE_BROWSER_SEAT:-$(printf '%s' "${{DISPLAY:-:1}}" | sed 's/^://; s/\\..*$//')}}"
-[ -n "$SEAT" ] || SEAT="1"
-SINK_NAME="remote_browser_seat_${{SEAT}}"
-APP_ID="{app_id}"
-PROFILE_DIR="$HOME/.var/app/{app_id}/config/chromium-pi-${{SEAT}}"
-mkdir -p "$PROFILE_DIR"
-
+def render_xstartup_seat_sh(
+    browser_key="flatpak-chromium",
+    openbox_cfg_path="$HOME/.config/remote-browser/openbox-kiosk-rc.xml",
+    host_audio=True,
+):
+    # type: (str, str, bool) -> str
+    """Resilient Xvnc startup script: optional isolated virtual audio sink, clipboard, borderless Openbox & WebGL-safe auto-relaunch."""
+    app_id = SUPPORTED_BROWSERS.get(browser_key, SUPPORTED_BROWSERS["flatpak-chromium"])
+    if host_audio:
+        audio_setup = """SINK_NAME="remote_browser_seat_${SEAT}"
 # Ensure user PulseAudio is running even on headless boot before physical :0 login
 if command -v pulseaudio >/dev/null 2>&1; then
   pulseaudio --check 2>/dev/null || pulseaudio -D --exit-idle-time=-1 2>/dev/null || true
 fi
 
-# Create silent per-Pi virtual sink so browser audio NEVER blasts out of the Ubuntu PC's speakers!
+# Create silent per-Pi virtual sink so browser audio NEVER blasts out of the Host PC's speakers!
 if command -v pactl >/dev/null 2>&1; then
-  if ! pactl list short sinks 2>/dev/null | awk '{{print $2}}' | grep -qx "$SINK_NAME"; then
+  if ! pactl list short sinks 2>/dev/null | awk '{print $2}' | grep -qx "$SINK_NAME"; then
     pactl load-module module-null-sink \
       sink_name="$SINK_NAME" \
-      sink_properties="device.description=Remote_Browser_Seat_${{SEAT}}_Browser" >/dev/null 2>&1 || true
+      sink_properties="device.description=Remote_Browser_Seat_${SEAT}_Browser" >/dev/null 2>&1 || true
   fi
 fi
 
 export PULSE_SINK="$SINK_NAME"
-export REMOTE_BROWSER_SEAT="$SEAT"
+"""
+        launch_prefix = """    PULSE_SINK="'"$SINK_NAME"'" flatpak run \
+      --socket=pulseaudio \
+      --env="PULSE_SINK='"$SINK_NAME"'" \
+"""
+    else:
+        audio_setup = "# Host audio streaming disabled (--no-host-audio)\n"
+        launch_prefix = "    flatpak run "
+
+    return """#!/bin/sh
+# Managed by remote-browser — resilient VNC seat startup with WebGL-safe auto-relaunch loop
+unset SESSION_MANAGER
+unset DBUS_SESSION_BUS_ADDRESS
+
+SEAT="${{REMOTE_BROWSER_SEAT:-$(printf '%s' "${{DISPLAY:-:1}}" | sed 's/^://; s/\\..*$//')}}"
+[ -n "$SEAT" ] || SEAT="1"
+APP_ID="{app_id}"
+PROFILE_DIR="$HOME/.var/app/{app_id}/config/chromium-pi-${{SEAT}}"
+mkdir -p "$PROFILE_DIR"
+
+{audio_setup}export REMOTE_BROWSER_SEAT="$SEAT"
 
 exec dbus-run-session -- sh -c '
   if [ -f "{openbox_cfg}" ]; then
@@ -72,10 +88,7 @@ exec dbus-run-session -- sh -c '
   fi
   sleep 1
   while true; do
-    PULSE_SINK="'"$SINK_NAME"'" flatpak run \
-      --socket=pulseaudio \
-      --env="PULSE_SINK='"$SINK_NAME"'" \
-      "'"$APP_ID"'" \
+{launch_prefix}      "'"$APP_ID"'" \
       --user-data-dir="'"$PROFILE_DIR"'" \
       --use-gl=angle \
       --use-angle=swiftshader \
@@ -89,7 +102,29 @@ exec dbus-run-session -- sh -c '
     sleep 1
   done
 '
-""".format(app_id=app_id, openbox_cfg=openbox_cfg_path)
+""".format(
+        app_id=app_id,
+        openbox_cfg=openbox_cfg_path,
+        audio_setup=audio_setup,
+        launch_prefix=launch_prefix,
+    )
+
+
+def render_host_browser_desktop_entry(app_id="org.chromium.Chromium"):
+    # type: (str) -> str
+    """Clean desktop shortcut for the Host PC's ~/Desktop pointing to the installed Flatpak browser."""
+    label = "Google Chrome (Flatpak)" if app_id == "com.google.Chrome" else "Chromium (Modern Flatpak)"
+    return """[Desktop Entry]
+Version=1.0
+Type=Application
+Name={label}
+Comment=Modern isolated Flatpak browser installed by remote-browser
+Exec=flatpak run {app_id}
+Icon=web-browser
+Terminal=false
+Categories=Network;WebBrowser;
+StartupNotify=true
+""".format(label=label, app_id=app_id)
 
 
 def render_systemd_unit(host_user, host_home, geometry="1280x720"):

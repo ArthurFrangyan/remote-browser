@@ -4,6 +4,14 @@ All notable changes to **Remote Browser (`remote-browser`)** are documented in t
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] - 2026-12-19
+
+### Added
+- **Declarative Host Option Registry & OS-Aware Tiers (`options.py`, `host_setup.py`, `templates.py`, `cli.py`, `gui.py`, `i18n.py`):**
+  - Added single-source-of-truth `options.py` cataloging Host browser strategies with `default`, `recommended`, and `not_recommended` tiers (evaluated OS-aware across EOL Ubuntu 18.04 vs. newer distros). Only `flatpak-chromium` (`default`) is enabled right now, so the GUI **automatically hides** the browser picker until 2+ choices are enabled, while CLI & architecture remain resilient for future browser strategies.
+  - Added `remote-browser host options [--json]` to inspect active & planned browser strategies and all Host setup checkboxes.
+  - Added 5 paired Host setup flags (`--autostart/--no-autostart`, `--host-audio/--no-host-audio`, `--menu-shortcut/--no-menu-shortcut`, `--desktop-shortcut/--no-desktop-shortcut`, `--update-browser/--no-update-browser`), wired into `host_setup.py`, `templates.py`, `uninstall.py`, Bash completion, collapsible trilingual (`EN`/`RU`/`HY`) GUI **Advanced Host Options**, and a dedicated **`[a] Advanced install options`** submenu in the interactive terminal menu (with `[x]`/`[ ]` toggles and `[r]` Reset to defaults).
+
 ## [0.6.2] - 2026-12-19
 
 ### Improved

@@ -150,6 +150,7 @@ def run_uninstall(
                 notes.append("Restored original pre-install baseline (archived at {}).".format(archived))
         else:
             _rm(os.path.join(root_dir, "etc", "systemd", "system", "remote-browser@.service"))
+            _rm(os.path.join(home, "Desktop", "Flatpak-Chromium.desktop"))
             vnc_xstartup = os.path.join(home, ".vnc", "xstartup")
             if os.path.isfile(vnc_xstartup):
                 with open(vnc_xstartup, "r", encoding="utf-8", errors="replace") as fh:
@@ -181,7 +182,7 @@ def run_uninstall(
             notes.append("Purged archived host baseline backups (--purge-backups requested).")
 
         _rm(cfg_dir)
-        notes.append("Legacy Google Chrome (.deb) on Ubuntu PC was NEVER modified or removed.")
+        notes.append("Existing pre-installed browsers on the Host PC were NEVER modified or removed.")
     else:
         if live and not dry_run:
             # Stop any active SSH VNC tunnels or audio pipes before uninstalling

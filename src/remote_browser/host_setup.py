@@ -9,6 +9,7 @@ import sys
 from typing import Dict, List, Optional
 
 from .baseline import capture_once_baseline
+from .options import resolve_browser_option
 from .sysutils import (
     apt_install_packages,
     atomic_write,
@@ -23,23 +24,29 @@ from .sysutils import (
 )
 from .templates import (
     SUPPORTED_BROWSERS,
+    render_host_browser_desktop_entry,
     render_openbox_kiosk_xml,
     render_systemd_unit,
     render_xstartup_seat_sh,
 )
 
-HOST_APT_PACKAGES = [
+HOST_BASE_APT_PACKAGES = [
     "software-properties-common",
     "flatpak",
     "tigervnc-standalone-server",
     "tigervnc-common",
     "openbox",
     "dbus-x11",
-    "pulseaudio",
-    "pulseaudio-utils",
     "openssh-server",
     "avahi-daemon",
 ]
+
+HOST_AUDIO_APT_PACKAGES = [
+    "pulseaudio",
+    "pulseaudio-utils",
+]
+
+HOST_APT_PACKAGES = HOST_BASE_APT_PACKAGES + HOST_AUDIO_APT_PACKAGES
 
 
 def _needs_flatpak_ppa(os_rel):
@@ -109,13 +116,18 @@ def _ensure_vnc_password(host_user, host_home, vnc_password_file=None, dry_run=F
 def install_host(
     host_user="user",
     seats=1,
-    browser="chromium",
+    browser="flatpak-chromium",
     geometry="1280x720",
     vnc_password_file=None,
     root_dir="/",
     dry_run=False,
+    autostart=True,
+    host_audio=True,
+    menu_shortcut=True,
+    desktop_shortcut=False,
+    update_browser=False,
 ):
-    # type: (str, int, str, str, Optional[str], str, bool) -> Dict[str, object]
+    # type: (str, int, str, str, Optional[str], str, bool, bool, bool, bool, bool, bool) -> Dict[str, object]
     """Configure a 64-bit Ubuntu PC as a headless multi-seat Flatpak Chromium VNC+Audio Host."""
     live = is_live_linux_root(root_dir)
     arch = detect_arch()
@@ -125,30 +137,37 @@ def install_host(
             "error": "Host mode requires a 64-bit x86_64 PC (detected '{}'). Use `client install` on Raspberry Pi.".format(arch),
         }
 
-    if browser not in SUPPORTED_BROWSERS:
-        return {"ok": False, "error": "Unsupported browser '{}'. Choose: chromium or chrome.".format(browser)}
+    os_rel = parse_os_release(root_dir=root_dir)
+    browser_opt, browser_err = resolve_browser_option(browser, os_rel=os_rel)
+    if browser_opt is None:
+        return {"ok": False, "error": browser_err}
     if seats < 1 or seats > 8:
         return {"ok": False, "error": "Seats must be between 1 and 8 (requested {}).".format(seats)}
 
-    os_rel = parse_os_release(root_dir=root_dir)
+    browser_id = str(browser_opt["id"])
+    app_id = str(browser_opt["app_id"]) or SUPPORTED_BROWSERS["flatpak-chromium"]
     host_home = resolve_user_home(host_user, root_dir=root_dir)
-    app_id = SUPPORTED_BROWSERS[browser]
     notes = []  # type: List[str]
 
     browsers_before = detect_untouched_browsers()
-    if "google-chrome-stable" in browsers_before:
-        notes.append("Preserving existing legacy Google Chrome {} untouched.".format(browsers_before["google-chrome-stable"]))
+    if browsers_before:
+        desc = ", ".join("{} {}".format(k, v) for k, v in sorted(browsers_before.items()))
+        notes.append("Keeping existing system browser(s) untouched: {}.".format(desc))
 
     linger_marker = os.path.join(root_dir, "var", "lib", "systemd", "linger", host_user)
     linger_preexisted = os.path.isfile(linger_marker)
+    apt_pkgs = list(HOST_BASE_APT_PACKAGES) + (list(HOST_AUDIO_APT_PACKAGES) if host_audio else [])
 
     # 1. System packages, Flatpak PPA (Ubuntu 18.04), Flathub, and Flatpak Chromium
     if live:
         if dry_run:
-            notes.append("[DRY-RUN] Would wait for dpkg locks, run tolerant apt update, and install {}".format(", ".join(HOST_APT_PACKAGES)))
+            notes.append("[DRY-RUN] Would wait for dpkg locks, run tolerant apt update, and install {}".format(", ".join(apt_pkgs)))
             if _needs_flatpak_ppa(os_rel):
                 notes.append("[DRY-RUN] Would add ppa:flatpak/stable for Ubuntu {}".format(os_rel.get("VERSION_ID", "")))
-            notes.append("[DRY-RUN] Would add Flathub remote and install Flatpak {}".format(app_id))
+            if update_browser:
+                notes.append("[DRY-RUN] Would add Flathub remote and install/update Flatpak {}".format(app_id))
+            else:
+                notes.append("[DRY-RUN] Would add Flathub remote and install Flatpak {} if not already present".format(app_id))
         else:
             if shutil.which("apt-repo-guard"):
                 notes.append("Tip: apt-repo-guard detected on PATH (run `sudo apt-repo-guard apply` anytime to silence EOL repo warnings).")
@@ -157,24 +176,39 @@ def install_host(
                 apt_install_packages(["software-properties-common"])
                 run_cmd(["add-apt-repository", "-y", "ppa:flatpak/stable"], timeout=120)
                 run_apt_update_tolerant()
-            rc, out = apt_install_packages(HOST_APT_PACKAGES)
+            rc, out = apt_install_packages(apt_pkgs)
             if rc != 0:
                 return {"ok": False, "error": "APT package installation failed:\n{}".format(out[-1200:])}
-            notes.append("Installed required host packages (TigerVNC, Openbox, PulseAudio, OpenSSH, Avahi, Flatpak).")
+            if host_audio:
+                notes.append("Installed required host packages (TigerVNC, Openbox, PulseAudio, OpenSSH, Avahi, Flatpak).")
+            else:
+                notes.append("Installed host packages without PulseAudio (--no-host-audio).")
 
             run_cmd(
                 ["flatpak", "remote-add", "--if-not-exists", "flathub", "https://flathub.org/repo/flathub.flatpakrepo"],
                 timeout=120,
             )
-            rc_fp, out_fp, err_fp = run_cmd(["flatpak", "install", "-y", "flathub", app_id], timeout=1200)
-            if rc_fp != 0:
-                return {"ok": False, "error": "Flatpak install of {} failed:\n{}\n{}".format(app_id, out_fp[-800:], err_fp[-800:])}
-            notes.append("Installed/verified Flatpak {}.".format(app_id))
+            rc_info, _, _ = run_cmd(["flatpak", "info", app_id], timeout=30)
+            if rc_info == 0 and not update_browser:
+                notes.append("Flatpak {} already installed (kept current version; pass --update-browser to upgrade).".format(app_id))
+            else:
+                rc_fp, out_fp, err_fp = run_cmd(["flatpak", "install", "-y", "flathub", app_id], timeout=1200)
+                if rc_fp != 0:
+                    return {"ok": False, "error": "Flatpak install of {} failed:\n{}\n{}".format(app_id, out_fp[-800:], err_fp[-800:])}
+                if update_browser and rc_info == 0:
+                    rc_up, _, _ = run_cmd(["flatpak", "update", "-y", app_id], timeout=1200)
+                    if rc_up == 0:
+                        notes.append("Updated Flatpak {} (--update-browser).".format(app_id))
+                    else:
+                        notes.append("Verified Flatpak {} (update returned non-zero; kept installed version).".format(app_id))
+                else:
+                    notes.append("Installed/verified Flatpak {}.".format(app_id))
 
             # Enable OpenSSH & Avahi mDNS (<hostname>.local) + UFW allow 22/tcp if active
             run_cmd(["systemctl", "enable", "--now", "ssh"], timeout=30)
             run_cmd(["systemctl", "enable", "--now", "avahi-daemon"], timeout=30)
-            run_cmd(["loginctl", "enable-linger", host_user], timeout=30)
+            if autostart:
+                run_cmd(["loginctl", "enable-linger", host_user], timeout=30)
             rc_ufw, out_ufw, _ = run_cmd(["ufw", "status"], timeout=15)
             if rc_ufw == 0 and "Status: active" in out_ufw:
                 run_cmd(["ufw", "allow", "22/tcp"], timeout=15)
@@ -192,11 +226,21 @@ def install_host(
     unit_path = os.path.join(root_dir, "etc", "systemd", "system", "remote-browser@.service")
     local_apps_dir = os.path.join(host_home, ".local", "share", "applications")
     local_desktop_link = os.path.join(local_apps_dir, "{}.desktop".format(app_id))
+    host_desktop_dir = os.path.join(host_home, "Desktop")
+    host_desktop_shortcut = os.path.join(host_desktop_dir, "Flatpak-Chromium.desktop")
 
     if dry_run:
         notes.append("[DRY-RUN] Would capture immutable baseline at {} (once) and write {}, {}, and {}".format(
             baseline_dir, openbox_path, xstartup_path, unit_path
         ))
+        if menu_shortcut:
+            notes.append("[DRY-RUN] Would add Applications Menu shortcut at {}".format(local_desktop_link))
+        else:
+            notes.append("[DRY-RUN] Skipping Applications Menu shortcut (--no-menu-shortcut)")
+        if desktop_shortcut:
+            notes.append("[DRY-RUN] Would create Host Desktop icon at {}".format(host_desktop_shortcut))
+        if not autostart:
+            notes.append("[DRY-RUN] Auto-start on boot disabled (--no-autostart)")
     else:
         os.makedirs(vnc_dir, exist_ok=True)
         chown_to_user(vnc_dir, host_user, root_dir=root_dir)
@@ -206,6 +250,7 @@ def install_host(
                 ("vnc_xstartup", vnc_xstartup),
                 ("vnc_passwd", vnc_passwd),
                 ("flatpak_desktop", local_desktop_link),
+                ("host_desktop_shortcut", host_desktop_shortcut),
                 ("systemd_unit", unit_path),
             ],
             owner_fn=lambda p: chown_to_user(p, host_user, root_dir=root_dir),
@@ -217,28 +262,46 @@ def install_host(
         atomic_write(openbox_path, render_openbox_kiosk_xml(), mode=0o644)
         chown_to_user(openbox_path, host_user, root_dir=root_dir)
 
-        xstartup_script = render_xstartup_seat_sh(browser_key=browser)
+        xstartup_script = render_xstartup_seat_sh(browser_key=browser_id, host_audio=host_audio)
         atomic_write(xstartup_path, xstartup_script, mode=0o755)
         chown_to_user(xstartup_path, host_user, root_dir=root_dir)
 
         atomic_write(vnc_xstartup, xstartup_script, mode=0o755)
         chown_to_user(vnc_xstartup, host_user, root_dir=root_dir)
 
-        # Make Flatpak app searchable in Ubuntu's desktop launcher immediately without relogin
+        # Optional: Make Flatpak app searchable in Ubuntu's Applications Menu without relogin
         exported_desktop = os.path.join(
             root_dir, "var", "lib", "flatpak", "exports", "share", "applications", "{}.desktop".format(app_id)
         )
-        if os.path.isfile(exported_desktop):
-            os.makedirs(local_apps_dir, exist_ok=True)
-            chown_to_user(local_apps_dir, host_user, root_dir=root_dir)
-            if not os.path.lexists(local_desktop_link):
-                try:
-                    os.symlink(exported_desktop, local_desktop_link)
-                    notes.append("Symlinked {} into {} for immediate desktop search.".format(app_id, local_apps_dir))
-                except OSError:
-                    shutil.copy2(exported_desktop, local_desktop_link)
-            if live and shutil.which("update-desktop-database"):
-                run_cmd(["update-desktop-database", local_apps_dir], timeout=10)
+        if menu_shortcut:
+            if os.path.isfile(exported_desktop):
+                os.makedirs(local_apps_dir, exist_ok=True)
+                chown_to_user(local_apps_dir, host_user, root_dir=root_dir)
+                if not os.path.lexists(local_desktop_link):
+                    try:
+                        os.symlink(exported_desktop, local_desktop_link)
+                        notes.append("Added Applications Menu shortcut at {}.".format(local_desktop_link))
+                    except OSError:
+                        shutil.copy2(exported_desktop, local_desktop_link)
+                        notes.append("Copied Applications Menu shortcut to {}.".format(local_desktop_link))
+                if live and shutil.which("update-desktop-database"):
+                    run_cmd(["update-desktop-database", local_apps_dir], timeout=10)
+        else:
+            notes.append("Skipped Applications Menu shortcut (--no-menu-shortcut).")
+
+        # Optional: Add clickable Flatpak browser shortcut directly on Host PC ~/Desktop
+        if desktop_shortcut:
+            os.makedirs(host_desktop_dir, exist_ok=True)
+            chown_to_user(host_desktop_dir, host_user, root_dir=root_dir)
+            if os.path.isfile(exported_desktop):
+                shutil.copy2(exported_desktop, host_desktop_shortcut)
+                os.chmod(host_desktop_shortcut, 0o755)
+            else:
+                atomic_write(host_desktop_shortcut, render_host_browser_desktop_entry(app_id=app_id), mode=0o755)
+            chown_to_user(host_desktop_shortcut, host_user, root_dir=root_dir)
+            if live and shutil.which("gio"):
+                run_cmd(["sudo", "-u", host_user, "gio", "set", host_desktop_shortcut, "metadata::trusted", "true"], timeout=10)
+            notes.append("Created Host Desktop shortcut at {}.".format(host_desktop_shortcut))
 
         # Save host metadata (preserve original linger_preexisted if re-installing!)
         if os.path.isfile(host_conf_path):
@@ -251,11 +314,18 @@ def install_host(
                 pass
         host_meta = {
             "host_user": host_user,
-            "browser": browser,
+            "browser": browser_id,
             "app_id": app_id,
             "geometry": geometry,
             "seats": list(range(1, seats + 1)),
             "linger_preexisted": linger_preexisted,
+            "options": {
+                "autostart": bool(autostart),
+                "host_audio": bool(host_audio),
+                "menu_shortcut": bool(menu_shortcut),
+                "desktop_shortcut": bool(desktop_shortcut),
+                "update_browser": bool(update_browser),
+            },
         }
         atomic_write(host_conf_path, json.dumps(host_meta, indent=2, sort_keys=True) + "\n", mode=0o644)
         chown_to_user(host_conf_path, host_user, root_dir=root_dir)
@@ -275,8 +345,13 @@ def install_host(
             run_cmd(["systemctl", "daemon-reload"], timeout=30)
             for seat in range(1, seats + 1):
                 unit = "remote-browser@{}.service".format(seat)
-                run_cmd(["systemctl", "enable", "--now", unit], timeout=30)
-                notes.append("Enabled & started {} (display :{}, 127.0.0.1:590{}).".format(unit, seat, seat))
+                if autostart:
+                    run_cmd(["systemctl", "enable", "--now", unit], timeout=30)
+                    notes.append("Enabled & started {} (display :{}, 127.0.0.1:590{}).".format(unit, seat, seat))
+                else:
+                    run_cmd(["systemctl", "disable", unit], timeout=20)
+                    run_cmd(["systemctl", "start", unit], timeout=30)
+                    notes.append("Started {} without boot auto-start (--no-autostart; display :{}, 127.0.0.1:590{}).".format(unit, seat, seat))
 
     return {
         "ok": True,
@@ -284,6 +359,14 @@ def install_host(
         "host_user": host_user,
         "seats": list(range(1, seats + 1)),
         "browser": app_id,
+        "browser_id": browser_id,
+        "options": {
+            "autostart": bool(autostart),
+            "host_audio": bool(host_audio),
+            "menu_shortcut": bool(menu_shortcut),
+            "desktop_shortcut": bool(desktop_shortcut),
+            "update_browser": bool(update_browser),
+        },
         "notes": notes,
     }
 

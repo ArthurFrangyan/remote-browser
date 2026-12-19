@@ -290,13 +290,15 @@ _remote_browser_completions() {
     case "${COMP_WORDS[1]}" in
         host)
             if [ "$COMP_CWORD" -eq 2 ]; then
-                COMPREPLY=( $(compgen -W "install seat" -- "$cur") )
+                COMPREPLY=( $(compgen -W "install options seat" -- "$cur") )
+            elif [ "${COMP_WORDS[2]}" = "options" ]; then
+                COMPREPLY=( $(compgen -W "--json --root $global_opts" -- "$cur") )
             elif [ "${COMP_WORDS[2]}" = "seat" ] && [ "$COMP_CWORD" -eq 3 ]; then
                 COMPREPLY=( $(compgen -W "list add remove restart reset-profile" -- "$cur") )
             elif [ "${COMP_WORDS[2]}" = "seat" ]; then
                 COMPREPLY=( $(compgen -W "--user --json --yes --root $global_opts" -- "$cur") )
             else
-                COMPREPLY=( $(compgen -W "--user --seats --browser --geometry --vnc-password-file --dry-run --yes --root $global_opts" -- "$cur") )
+                COMPREPLY=( $(compgen -W "--user --seats --browser --geometry --vnc-password-file --autostart --no-autostart --host-audio --no-host-audio --menu-shortcut --no-menu-shortcut --desktop-shortcut --no-desktop-shortcut --update-browser --no-update-browser --dry-run --yes --root $global_opts" -- "$cur") )
             fi
             ;;
         client)
