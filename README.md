@@ -102,3 +102,9 @@ remote-browser uninstall --mode client --remove-cli
 
 - **Global flags:** `--color {auto,always,never}`, `--no-color` (also respects `NO_COLOR` & `TERM=dumb`), `-q`/`--quiet`, `-v`/`--verbose`, `-y`/`--yes`, `--json` (on `doctor`, `status`, `host seat`, `client config`), `-V`/`--version`, `-h`/`--help`.
 - **Exit codes:** `0` Success, `1` Health / Runtime error, `2` Bad arguments, `3` Needs `sudo`, `130` Cancelled (`Ctrl+C`).
+
+---
+
+## License
+
+MIT License — see [LICENSE](LICENSE).
