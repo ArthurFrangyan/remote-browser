@@ -248,6 +248,8 @@ def install_client(
         if os.path.isdir(desktop_dir) or not live:
             atomic_write(desktop_icon_path, desktop_text, mode=0o755)
             chown_to_user(desktop_icon_path, user_name, root_dir=root_dir)
+            if live and shutil.which("gio"):
+                run_cmd(["gio", "set", desktop_icon_path, "metadata::trusted", "true"], timeout=5)
         if live and shutil.which("update-desktop-database"):
             run_cmd(["update-desktop-database", os.path.dirname(app_desktop_path)], timeout=10)
         notes.append("Created one-click desktop/menu icon: Modern Chromium (Remote).")

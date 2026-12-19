@@ -4,6 +4,16 @@ All notable changes to **Remote Browser (`remote-browser`)** are documented in t
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-19
+
+### Added
+- **Native `.deb` Installer Package (`scripts/build.py`, `selfinstall.py`, `client_setup.py`):**
+  - `python3 scripts/build.py` now also builds a deterministic, `Architecture: all` Debian/Ubuntu/Raspberry Pi OS package (`dist/v0.6.0/remote-browser_0.6.0_all.deb`) using pure Python stdlib. Double-clicking it in `Downloads` installs `/usr/bin/remote-browser`, `/usr/share/applications/remote-browser.desktop` (trusted automatically in Applications Menu — zero Ubuntu "Untrusted application" popup!), and Bash completion.
+  - Built `.desktop` bundles now have `0755` permissions, and `client install` automatically calls `gio set ... metadata::trusted true` on the Pi's `Modern-Chromium-Remote.desktop` icon when `gio` is available.
+- **Guided Step 1 → Step 2 UX & Pi Terminal Setup Wizard (`gui.py`, `i18n.py`, `cli.py`):**
+  - Redesigned the trilingual GUI (`EN` / `RU` / `HY`) with a Role Switcher (`1. Browser Host (Ubuntu / Linux PC)` | `2. Client (Raspberry Pi)`), a selectable **"What To Do"** guide card showing copy-ready `Host Address (user@hostname.local)` + `Backup IP` once the Host is configured, plain helper hints under every input field, ONE clear primary button, and collapsed **More options**.
+  - Added an interactive guided **Client Setup Wizard** to `remote-browser`'s terminal menu so Raspberry Pi users can connect end-to-end without typing CLI flags.
+
 ## [0.5.0] - 2026-12-19
 
 ### Changed

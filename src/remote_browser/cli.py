@@ -559,6 +559,12 @@ def _installed_cli_status(root_dir):
     info = inspect_installed("remote-browser", "remote_browser", root_dir=root_dir)
     layout = str(info.get("layout", "none"))
     old_ver = str(info.get("version", ""))
+    if layout == "deb":
+        return (
+            "Installed via .deb package (v{})".format(old_ver or __version__),
+            "Install standalone copy to /usr/local/bin (optional)",
+            False,
+        )
     if layout == "none":
         return (
             "Not installed",
@@ -671,10 +677,18 @@ def _interactive_menu(args, con, input_fn=None, sudo_runner=None, bundle_path=No
         )
 
         if is_host:
+            host_json = os.path.join(cfg_dir, "host.json")
+            if os.path.isfile(host_json):
+                from .gui import detect_host_address
+
+                h_addr, h_ip = detect_host_address(uname)
+                con.write_out("  Host Ready! On each Raspberry Pi, connect to: {}  (Backup IP: {})".format(h_addr, h_ip))
+            else:
+                con.write_out("  Step 1 of 2: Pick [3] to set up this PC as the Browser Host (then connect Pis in Step 2).")
             options = [
                 ("1", "Run Health Doctor (read-only: systemd, VNC, audio sink, Chrome 77)"),
                 ("2", "List virtual Pi seats (:1..:8)"),
-                ("3", "Install / Repair Ubuntu Host (Flatpak Chromium + TigerVNC + Audio)"),
+                ("3", "Step 1: Install / Repair Ubuntu Host (Flatpak Chromium + TigerVNC + Audio)"),
                 ("4", "Uninstall cleanly (restores original baseline)"),
             ]
             if active_bundle:
@@ -741,26 +755,55 @@ def _interactive_menu(args, con, input_fn=None, sudo_runner=None, bundle_path=No
             elif (active_bundle and choice == "6") or (not active_bundle and choice == "5"):
                 con.stdout.write(bash_completion_script())  # type: ignore
         else:
+            client_conf = os.path.join(cfg_dir, "client.conf")
+            if os.path.isfile(client_conf):
+                con.write_out("  Ready! Run `remote-chromium` or click 'Modern Chromium (Remote)' on your Desktop.")
+            else:
+                con.write_out("  Step 2 of 2: First run Step 1 on your Ubuntu PC, then pick [1] below to connect this Pi.")
             options = [
-                ("1", "Run Health Doctor (read-only: host reachability, SSH, VNC, audio, Chromium 78)"),
-                ("2", "View current Raspberry Pi client settings (profile, audio, seat)"),
-                ("3", "Switch visual profile to crisp (1080p) or fast (720p)"),
-                ("4", "Uninstall cleanly (restores original baseline)"),
+                ("1", "Step 2: Connect & Set Up This Raspberry Pi (guided prompts)"),
+                ("2", "Run Health Doctor (read-only: host reachability, SSH, VNC, audio, Chromium 78)"),
+                ("3", "View current Raspberry Pi client settings (profile, audio, seat)"),
+                ("4", "Switch visual profile to crisp (1080p) or fast (720p)"),
+                ("5", "Uninstall cleanly (restores original baseline)"),
             ]
             if active_bundle:
-                options.append(("5", install_label))
-                options.append(("6", "Print Bash tab-completion script"))
-                default_choice = "5" if recommend_install else "1"
+                options.append(("6", install_label))
+                options.append(("7", "Print Bash tab-completion script"))
+                default_choice = "6" if recommend_install else ("2" if os.path.isfile(client_conf) else "1")
             else:
-                options.append(("5", "Print Bash tab-completion script"))
-                default_choice = "1"
+                options.append(("6", "Print Bash tab-completion script"))
+                default_choice = "2" if os.path.isfile(client_conf) else "1"
 
             choice = con.menu_prompt("Client Actions", options, default_choice=default_choice, input_fn=input_fn)
             if choice == "q":
                 return EXIT_OK
             if choice == "1":
+                ask = input_fn if input_fn is not None else input
+                _, cur = read_client_config(root_dir=args.root)
+                def_host = "{}@{}".format(cur.get("HOST_USER", "user"), cur.get("PRIMARY_HOST", "browser-host.local"))
+                def_fb = cur.get("FALLBACK_IP", "")
+                def_seat = str(cur.get("SEAT", "1") or "1")
+                def_prof = cur.get("PROFILE", "fast")
+                def_aud = cur.get("AUDIO_MODE", "pcm")
+                con.write_out("\n  Enter the Host PC details shown after Step 1 on Ubuntu (press Enter to keep default):")
+                try:
+                    h_in = ask("  Host Address [{}]: ".format(def_host)).strip() or def_host
+                    fb_in = ask("  Backup LAN IP (optional) [{}]: ".format(def_fb or "none")).strip()
+                    if fb_in.lower() == "none":
+                        fb_in = ""
+                    elif not fb_in:
+                        fb_in = def_fb
+                    s_in = ask("  Seat number 1-8 [{}]: ".format(def_seat)).strip() or def_seat
+                    p_in = ask("  Picture quality fast|crisp [{}]: ".format(def_prof)).strip() or def_prof
+                    a_in = ask("  Audio pcm|opus|off [{}]: ".format(def_aud)).strip() or def_aud
+                except EOFError:
+                    return EXIT_OK
+                sub_c = ["client", "install", "--host", h_in, "--seat", s_in, "--profile", p_in, "--audio", a_in, "--root", args.root]
+                if fb_in:
+                    sub_c.extend(["--fallback-ip", fb_in])
                 _run_menu_subcommand(
-                    ["doctor", "--mode", "client", "--root", args.root] + extra,
+                    sub_c + extra,
                     needs_root=False,
                     root_dir=args.root,
                     con=con,
@@ -770,7 +813,7 @@ def _interactive_menu(args, con, input_fn=None, sudo_runner=None, bundle_path=No
                 )
             elif choice == "2":
                 _run_menu_subcommand(
-                    ["client", "config", "--root", args.root] + extra,
+                    ["doctor", "--mode", "client", "--root", args.root] + extra,
                     needs_root=False,
                     root_dir=args.root,
                     con=con,
@@ -779,6 +822,16 @@ def _interactive_menu(args, con, input_fn=None, sudo_runner=None, bundle_path=No
                     bundle_path=active_bundle,
                 )
             elif choice == "3":
+                _run_menu_subcommand(
+                    ["client", "config", "--root", args.root] + extra,
+                    needs_root=False,
+                    root_dir=args.root,
+                    con=con,
+                    input_fn=input_fn,
+                    sudo_runner=sudo_runner,
+                    bundle_path=active_bundle,
+                )
+            elif choice == "4":
                 _, cur = read_client_config(root_dir=args.root)
                 next_prof = "crisp" if cur.get("PROFILE", "fast") == "fast" else "fast"
                 _run_menu_subcommand(
@@ -790,7 +843,7 @@ def _interactive_menu(args, con, input_fn=None, sudo_runner=None, bundle_path=No
                     sudo_runner=sudo_runner,
                     bundle_path=active_bundle,
                 )
-            elif choice == "4":
+            elif choice == "5":
                 _run_menu_subcommand(
                     ["uninstall", "--mode", "client", "--root", args.root] + extra,
                     needs_root=False,
@@ -800,7 +853,7 @@ def _interactive_menu(args, con, input_fn=None, sudo_runner=None, bundle_path=No
                     sudo_runner=sudo_runner,
                     bundle_path=active_bundle,
                 )
-            elif active_bundle and choice == "5":
+            elif active_bundle and choice == "6":
                 _run_menu_subcommand(
                     ["install-cli", "--root", args.root] + extra,
                     needs_root=True,
@@ -810,7 +863,7 @@ def _interactive_menu(args, con, input_fn=None, sudo_runner=None, bundle_path=No
                     sudo_runner=sudo_runner,
                     bundle_path=active_bundle,
                 )
-            elif (active_bundle and choice == "6") or (not active_bundle and choice == "5"):
+            elif (active_bundle and choice == "7") or (not active_bundle and choice == "6"):
                 con.stdout.write(bash_completion_script())  # type: ignore
 
         if not con.pause(input_fn=input_fn):
