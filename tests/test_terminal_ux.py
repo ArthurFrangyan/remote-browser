@@ -271,6 +271,22 @@ class TestTerminalUX(unittest.TestCase):
         self.assertEqual(sudo_cmds[0][0], "sudo")
         self.assertIn("--seats", sudo_cmds[0])
 
+    def test_interactive_menu_help_and_q_exit_options(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertTrue(install_host(host_user="user", seats=1, root_dir=tmp)["ok"])
+
+            answers = iter(["h", "", "h host", "", "?", "", "q"])
+            out = io.StringIO()
+            err = io.StringIO()
+            rc = main(["--no-color", "--root", tmp], stdout=out, stderr=err, input_fn=lambda _p: next(answers))
+            self.assertEqual(rc, EXIT_OK)
+            txt = out.getvalue()
+            self.assertIn("[h/?]", txt)
+            self.assertIn("[0/q]", txt)
+            self.assertIn("Help & Command Reference", txt)
+            self.assertIn("Menu Keys:", txt)
+            self.assertIn("usage: remote-browser host", txt)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -774,6 +774,22 @@ def _run_menu_subcommand(
     return main(sub_argv, stdout=con.stdout, stderr=con.stderr, stdin=con.stdin, input_fn=input_fn)
 
 
+def _show_menu_help(choice, num_options, extra, con):
+    # type: (str, int, List[str], Console) -> None
+    topic = choice[2:].strip() if choice.startswith("h:") else ""
+    if topic:
+        main(["help", topic] + extra, stdout=con.stdout, stderr=con.stderr, stdin=con.stdin)
+        return
+    con.section("Help & Command Reference")
+    build_parser().print_help(con.stdout)  # type: ignore
+    con.write_out("\nMenu Keys:")
+    con.write_out(
+        "  Enter = default action   1-{} = run action   h / ? (or 'h <cmd>') = help   0 / q = exit   Ctrl+C = cancel".format(
+            num_options
+        )
+    )
+
+
 def _interactive_menu(args, con, input_fn=None, sudo_runner=None, bundle_path=None):
     # type: (argparse.Namespace, Console, Optional[Callable[[str], str]], Optional[Callable[[List[str]], int]], Optional[str]) -> int
     extra = []  # type: List[str]
@@ -829,7 +845,9 @@ def _interactive_menu(args, con, input_fn=None, sudo_runner=None, bundle_path=No
             choice = con.menu_prompt("Host Actions", options, default_choice=default_choice, input_fn=input_fn)
             if choice == "q":
                 return EXIT_OK
-            if choice == "1":
+            if choice == "h" or choice.startswith("h:"):
+                _show_menu_help(choice, len(options), extra, con)
+            elif choice == "1":
                 _run_menu_subcommand(
                     ["doctor", "--mode", "host", "--root", args.root] + extra,
                     needs_root=False,
@@ -905,7 +923,9 @@ def _interactive_menu(args, con, input_fn=None, sudo_runner=None, bundle_path=No
             choice = con.menu_prompt("Client Actions", options, default_choice=default_choice, input_fn=input_fn)
             if choice == "q":
                 return EXIT_OK
-            if choice == "1":
+            if choice == "h" or choice.startswith("h:"):
+                _show_menu_help(choice, len(options), extra, con)
+            elif choice == "1":
                 ask = input_fn if input_fn is not None else input
                 _, cur = read_client_config(root_dir=args.root)
                 def_host = "{}@{}".format(cur.get("HOST_USER", "user"), cur.get("PRIMARY_HOST", "browser-host.local"))
